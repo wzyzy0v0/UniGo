@@ -148,11 +148,11 @@ struct CampusApp: Identifiable {
             note: "门户日程：我的日程/当天课程/我的日历"
         ),
         CampusApp(
-            id: "library", name: "图书馆", category: .academic,
+            id: "library", name: "网上图书馆", category: .academic,
             systemImage: "books.vertical",
             url: URL(string: "https://lib.just.edu.cn/"),
             access: .direct,
-            note: "图书馆直达入口"
+            note: "网上图书馆入口，电子资源直达"
         ),
         CampusApp(
             id: "payment", name: "缴费平台", category: .life,

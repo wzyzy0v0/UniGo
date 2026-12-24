@@ -1,21 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// 今日首页：学期概览聚合卡（教学周/学期/假期倒计时，借鉴门户
-/// 首页聚合）、下一节课大卡、今日时间轴、余额卡（默认星号遮蔽
-/// 可切换，借鉴门户一卡通余额遮蔽）、热水/校园码/应用中心快捷。
+/// 今日首页：学期概览（教学周/学期/假期倒计时）、下一节课大卡、
+/// 今日时间轴、考试倒计时、热水（趣智余额）/校园码/应用中心快捷。
+/// 门户一卡通余额与借阅不进首页（张家港不互通，2026-12-25 用户定）；
+/// 校园卡只走科港 ecard 入口。
 /// 课程数据读课表缓存 + 手动课程（与课表页同一口径），
 /// 不在此页发起教务请求；无缓存时引导去课表页导入/登录。
 struct HomeView: View {
     @ObservedObject private var quzhi = QuzhiService.shared
-    @State private var snapshot = WidgetSharedStore.read()
     @State private var showingManualOpenHint = false
     @State private var todayCourses: [Course] = []
     @State private var nextCourse: NextCourseFinder.NextCourse?
     @State private var nextExam: ExamRecord?
     @State private var scheduleUpdatedAt: Date?
-    /// 余额遮蔽（校园卡/趣智共用一个开关，默认遮蔽，与门户一致）
-    @AppStorage("home.balancesHidden") private var balancesHidden = true
 
     var body: some View {
         NavigationStack {
@@ -125,31 +123,6 @@ struct HomeView: View {
                     }
                 }
 
-                Section {
-                    if let balance = snapshot.ecardBalance {
-                        LabeledContent(
-                            "余额",
-                            value: balancesHidden ? "••••" : balance
-                        )
-                    } else {
-                        Label("打开科港 ecard 后显示余额", systemImage: "creditcard")
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    HStack {
-                        Text("校园卡余额")
-                        Spacer()
-                        Button {
-                            balancesHidden.toggle()
-                        } label: {
-                            Image(systemName: balancesHidden
-                                ? "eye.slash" : "eye")
-                        }
-                        .accessibilityLabel(
-                            balancesHidden ? "显示余额" : "遮蔽余额"
-                        )
-                    }
-                }
                 Section("热水") {
                     NavigationLink {
                         WaterView()
@@ -159,11 +132,9 @@ struct HomeView: View {
                                 "宿舍热水",
                                 value: quzhi.isWaterRunning
                                     ? "用水进行中"
-                                    : (balancesHidden
-                                        ? "••••"
-                                        : (quzhi.balanceYuan.map {
-                                            String(format: "¥%.2f", $0)
-                                        } ?? "—"))
+                                    : (quzhi.balanceYuan.map {
+                                        String(format: "¥%.2f", $0)
+                                    } ?? "—")
                             )
                         } else {
                             Label("宿舍热水", systemImage: "drop")
@@ -226,7 +197,6 @@ struct HomeView: View {
     // MARK: - 今日数据（缓存 + 手动课程，不发教务请求）
 
     private func reloadToday() {
-        snapshot = WidgetSharedStore.read()
         let cache = ScheduleCache.load()
         let courses = (cache?.courses ?? []) + ManualCourseStore.load()
         scheduleUpdatedAt = cache?.fetchedAt
