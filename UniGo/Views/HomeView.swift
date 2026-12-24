@@ -44,12 +44,18 @@ struct HomeView: View {
                     }
                 }
                 Section("校园卡") {
-                    Button {
-                        EcardMiniProgram.open(path: EcardMiniProgram.campusCodePath) { success in
-                            if !success { showingManualOpenHint = true }
+                    if EcardTokenStore.hasValidToken {
+                        NavigationLink {
+                            EcardView()
+                        } label: {
+                            Label("校园码", systemImage: "qrcode")
                         }
-                    } label: {
-                        Label("校园码", systemImage: "qrcode")
+                    } else {
+                        Button {
+                            showingManualOpenHint = true
+                        } label: {
+                            Label("校园码", systemImage: "qrcode")
+                        }
                     }
                     NavigationLink {
                         EcardView()
@@ -64,13 +70,13 @@ struct HomeView: View {
                 snapshot = WidgetSharedStore.read()
             }
             .onAppear { snapshot = WidgetSharedStore.read() }
-            .alert("无法打开微信", isPresented: $showingManualOpenHint) {
-                Button("复制小程序名称") {
-                    UIPasteboard.general.string = EcardMiniProgram.displayName
+            .alert("打开校园码", isPresented: $showingManualOpenHint) {
+                Button("复制链接并打开微信") {
+                    EcardMiniProgram.openViaClipboard { _ in }
                 }
-                Button("好", role: .cancel) {}
+                Button("取消", role: .cancel) {}
             } message: {
-                Text("请手动打开微信，搜索「\(EcardMiniProgram.displayName)」小程序。")
+                Text(EcardMiniProgram.guideText)
             }
         }
     }

@@ -58,13 +58,13 @@ struct EcardView: View {
         }) {
             EcardPaymentCodeView(store: store)
         }
-        .alert("无法打开微信", isPresented: $showingManualOpenHint) {
-            Button("复制小程序名称") {
-                UIPasteboard.general.string = EcardMiniProgram.displayName
+        .alert("打开科港 ecard", isPresented: $showingManualOpenHint) {
+            Button("复制链接并打开微信") {
+                EcardMiniProgram.openViaClipboard { _ in }
             }
-            Button("好", role: .cancel) {}
+            Button("取消", role: .cancel) {}
         } message: {
-            Text("请手动打开微信，搜索「\(EcardMiniProgram.displayName)」小程序。")
+            Text(EcardMiniProgram.guideText)
         }
         .alert(
             "校园卡",
@@ -95,11 +95,7 @@ struct EcardView: View {
     }
 
     private func openMiniProgram() {
-        EcardMiniProgram.open { success in
-            if !success {
-                showingManualOpenHint = true
-            }
-        }
+        showingManualOpenHint = true
     }
 
     // MARK: - 无令牌：导入入口
