@@ -7,12 +7,19 @@ import Foundation
 /// 2. 列表视图 DOM：kblist_table 的 tbody#xq_N，课块带周数/教师/地点；
 /// 3. 网格 DOM：#table1 等课表表格，表头星期、首列节次启发式兜底。
 /// 成绩/考试/空教室读 DOM 表格（表头关键词映射列）。
-/// 门户首页日程：拦截 JSON 里递归找课程形态的数组，或 DOM 文本行，
+/// 门户个人日程（#/schedule，系统日历事件聚合，接口字段未抓到
+/// 待真机校准）：拦截 JSON 里递归找课程形态的数组，或 DOM 条目文本，
 /// 只取课程字段，姓名学号不落日志、不展示。
 ///
 /// 抓取脚本只读页面数据，不读密码框、不回传 Cookie 值。
-/// DOM 结构为正方常见形态假设，待真机校准；解析失败时
-/// 诊断带页面域名路径与 DOM 特征摘要（脱敏）。
+/// 课表页结构已真机截图校准（2026-12-25）：个人课表查询页，
+/// 学年下拉（如 2026-2027）、学期下拉显示 1/2、查询按钮、
+/// 「列表」视图切换；网格表头为时间段/节次/星期一至星期日，
+/// 红色斜体课块为待筛选、蓝色为已选上，课块含课程名/
+/// 节次范围/周次范围/教师。页面默认第二学期，导入前自动
+/// 切到当前学年学期（见 AcademicImportView）。
+/// 解析失败时诊断带页面域名路径（WebVPN 编码段打码）与
+/// DOM 特征摘要（脱敏）。
 
 /// 注入 JS 回传的页面快照（evaluateJavaScript 返回 JSON 字符串解码）。
 struct PageCapturePayload: Codable {
@@ -26,6 +33,12 @@ struct PageCapturePayload: Codable {
     var listBlocks: [ListBlock]
     /// 页面所有表格的行文本（成绩/考试/空教室/门户日程兜底）
     var tables: [[[String]]]
+    /// 页面学年/学期下拉当前选中项的显示文本（如 "2026-2027" / "1"）。
+    /// 可选字段：旧版脚本回传或页面无下拉时为 nil，解码兼容。
+    var termSelection: TermSelection? = nil
+    /// 门户日程条目文本（SPA 列表卡片；接口字段未抓到，待真机校准）。
+    /// 可选字段：旧版脚本回传时为 nil，解码兼容。
+    var scheduleItems: [String]? = nil
 
     struct Features: Codable {
         var tableCount: Int
@@ -33,24 +46,90 @@ struct PageCapturePayload: Codable {
         var hasKblistTable: Bool
         var kbcontentCount: Int
         var bodyTextLength: Int
+        /// 页面是否有学年/学期下拉（可选，旧回传兼容）
+        var hasTermSelects: Bool? = nil
+    }
+
+    /// 学年/学期下拉的选中显示文本（不含个人信息）。
+    struct TermSelection: Codable {
+        var yearText: String?
+        var semesterText: String?
+
+        /// 显示文本 → 学期（学年取起始年、学期取显示序数 1/2/3）。
+        var term: AcademicTerm? {
+            guard let yearText, let semesterText else { return nil }
+            let years = ZhengfangScheduleParser.integers(in: yearText)
+                .filter { (2000...2100).contains($0) }
+            guard let xnm = years.first,
+                  let ordinal = Int(semesterText
+                    .trimmingCharacters(in: .whitespaces))
+                    ?? Self.ordinal(fromDisplay: semesterText)
+            else { return nil }
+            return AcademicTerm(xnm: xnm, semesterOrdinal: ordinal)
+        }
+
+        private static func ordinal(fromDisplay text: String) -> Int? {
+            if text.contains("第一") { return 1 }
+            if text.contains("第二") { return 2 }
+            if text.contains("第三") { return 3 }
+            return nil
+        }
+    }
+
+    /// 课块样式特征（区分待筛选/已选上）：脚本带回计算样式，
+    /// 原生层判定，不把整页样式塞进载荷。
+    struct BlockStyle: Codable {
+        /// 课块及子元素的 class 名（截断）
+        var className: String?
+        /// 子树里饱和度最高的文字颜色，如 "rgb(255, 0, 0)"
+        var color: String?
+        /// 子树里是否出现斜体（italic/oblique）
+        var isItalic: Bool?
     }
 
     struct GridCell: Codable {
         /// 所在行（0 起，含表头行）
         var row: Int
-        /// 所在列（0 起，首列通常为节次）
+        /// 有效列（0 起，已按 rowspan/colspan 展开；
+        /// 时间段/节次占前两列时星期一为第 2 列）
         var column: Int
-        /// 首列文本（节次提示，如 "1" / "第1-2节"）
+        /// 行首文本（时间段+节次，如 "上午 1-2" / "第1-2节"）
         var rowHeader: String
         /// 表头文本（星期提示，如 "星期一"）
         var columnHeader: String
         var text: String
+        /// 格内课块（一格可多门课，各带样式特征；可选，旧回传兼容）
+        var blocks: [CellBlock]? = nil
+    }
+
+    struct CellBlock: Codable {
+        var text: String
+        var style: BlockStyle?
     }
 
     struct ListBlock: Codable {
         /// tbody#xq_N 的 N（星期几）
         var weekday: Int
         var text: String
+        /// 课块样式特征（可选，旧回传兼容）
+        var style: BlockStyle? = nil
+    }
+}
+
+/// 自动切学期脚本的回传（AcademicImportView 注入，见该文件）。
+struct PageTermSwitchResult: Codable {
+    /// 页面找到了学年/学期下拉且目标学年学期在 option 里
+    var found: Bool
+    /// 选中项被改动过（原本不是目标学期）
+    var changed: Bool
+    /// 已点击「查询」按钮刷新数据
+    var clickedQuery: Bool
+    /// 切换后下拉的显示文本（核对/回填预览学期用）
+    var yearText: String?
+    var semesterText: String?
+
+    var selection: PageCapturePayload.TermSelection {
+        .init(yearText: yearText, semesterText: semesterText)
     }
 }
 
@@ -66,133 +145,297 @@ enum SchedulePageCapture {
 
     // MARK: - 课表三段式解析
 
-    /// 依次尝试：拦截 JSON → 列表视图 → 网格启发式。命中即返回。
+    /// 依次尝试：拦截 JSON → 列表视图 → 网格启发式。
+    /// 拦截响应按最新优先：自动切学期重新查询后，旧学期的
+    /// 响应也在列表里，绝不能先命中旧的。
+    /// JSON 命中的课表再用 DOM 课块样式补待筛选标记
+    /// （接口本身不区分待筛选/已选上，以页面红/蓝为准）；
+    /// DOM 里有、JSON 里没有的待筛选课块一并补入并标记，
+    /// 已选上的 DOM 课块不重复补（与 JSON 同源）。
     static func parseSchedule(
         payload: PageCapturePayload, captured: [CapturedResponse]
     ) -> [Course] {
-        for response in captured {
+        let domCourses = domScheduleCourses(payload)
+        for response in captured.reversed() {
             if let data = response.body.data(using: .utf8),
                let courses = try? ZhengfangScheduleParser.parse(data: data),
                !courses.isEmpty {
-                return courses
+                return mergingPendingMarks(into: courses, from: domCourses)
             }
         }
+        return domCourses
+    }
+
+    /// DOM 两段：列表视图优先（课块字段更全），无则网格。
+    private static func domScheduleCourses(
+        _ payload: PageCapturePayload
+    ) -> [Course] {
         let fromList = parseListBlocks(payload.listBlocks)
         if !fromList.isEmpty { return fromList }
         return parseGridCells(payload.gridCells)
     }
 
-    /// 列表视图：每块文本形如
-    /// "高等数学\n1-16周\n教师：张三\n地点：教1-101\n节次：1-2节"
-    /// 各校标签文案不同，按关键词行启发式拆分（待真机校准）。
+    private static func mergingPendingMarks(
+        into courses: [Course], from domCourses: [Course]
+    ) -> [Course] {
+        guard !domCourses.isEmpty else { return courses }
+        var result = courses
+        var knownKeys = Set(result.map(\.mergeKey))
+        for index in result.indices {
+            if let dom = domCourses.first(
+                where: { $0.mergeKey == result[index].mergeKey }
+            ), let pending = dom.isPendingSelection {
+                result[index].isPendingSelection = pending
+            }
+        }
+        for dom in domCourses
+        where dom.isPendingSelection == true && !knownKeys.contains(dom.mergeKey) {
+            result.append(dom)
+            knownKeys.insert(dom.mergeKey)
+        }
+        return result
+    }
+
+    /// 列表视图（「列表」切换后的 kblist_table）：tbody#xq_N 按星期
+    /// 分组，课块含课程名/节次范围/周次范围/教师（地点可选），
+    /// 样式特征区分待筛选（红斜体）与已选上（蓝）。
     static func parseListBlocks(_ blocks: [PageCapturePayload.ListBlock]) -> [Course] {
         blocks.compactMap { block in
-            let lines = block.text
-                .split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            guard let name = lines.first, name.count >= 2 else { return nil }
-            var teacher = ""
-            var location = ""
-            var weeksText = ""
-            var periods: (start: Int, end: Int)?
-            for line in lines.dropFirst() {
-                if line.contains("周"), weeksText.isEmpty,
-                   !ZhengfangScheduleParser.parseWeeks(line).isEmpty {
-                    weeksText = line
-                } else if line.contains("节"), periods == nil {
-                    periods = ZhengfangScheduleParser.parsePeriodText(line)
-                } else if line.hasPrefix("教师") || line.hasPrefix("老师") {
-                    teacher = valueAfterColon(line)
-                } else if line.hasPrefix("地点") || line.hasPrefix("教室") {
-                    location = valueAfterColon(line)
-                } else if location.isEmpty, line.contains("-"), line.count <= 20,
-                          line.first?.isNumber == false {
-                    // 无标签的地点行（如 "教1-101"）弱启发式
-                    location = line
-                }
-            }
-            let period = periods ?? (1, 2)
-            return Course(
-                id: "page|\(name)|\(block.weekday)|\(period.start)-\(period.end)|\(weeksText)",
-                name: name, teacher: teacher, location: location,
+            courseFromLines(
+                lines(from: block.text),
                 weekday: min(max(block.weekday, 1), 7),
-                startPeriod: period.start, endPeriod: period.end,
-                weeks: ZhengfangScheduleParser.parseWeeks(weeksText),
-                weeksText: weeksText.isEmpty ? nil : weeksText,
-                courseCode: nil, className: nil
+                fallbackPeriods: nil,
+                isPending: pendingMark(style: block.style, text: block.text)
             )
         }
     }
 
-    /// 网格视图：列 → 星期（表头优先，列号兜底），首列/行号 → 节次，
-    /// 单元格多行文本拆课程名/周次/教师/地点。一个格子可能多门课，
-    /// 按空行或周次行切分（启发式，待真机校准）。
+    /// 网格视图：表头星期定列（时间段/节次两列在前），
+    /// 行首节次或课块内节次范围定节次；一格多门课按课块拆，
+    /// 无课块回传时按空行切分兜底。
     static func parseGridCells(_ cells: [PageCapturePayload.GridCell]) -> [Course] {
         var courses: [Course] = []
         for cell in cells {
-            let text = cell.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard text.count >= 2 else { continue }
-            guard let weekday = weekday(fromHeader: cell.columnHeader)
-                ?? (cell.column >= 1 && cell.column <= 7 ? cell.column : nil)
+            guard let weekdayValue = weekday(fromHeader: cell.columnHeader)
+                ?? (cell.columnHeader.isEmpty && (1...7).contains(cell.column)
+                    ? cell.column : nil)
             else { continue }
-            let periods = ZhengfangScheduleParser.parsePeriodText(cell.rowHeader)
-                ?? (max(1, cell.row), max(1, cell.row))
-            for chunk in splitCellChunks(text) {
-                if let course = courseFromChunk(
-                    chunk, weekday: weekday, periods: periods
-                ) {
-                    courses.append(course)
+            let rowPeriods = ZhengfangScheduleParser.parsePeriodText(cell.rowHeader)
+            if let blocks = cell.blocks, !blocks.isEmpty {
+                for block in blocks {
+                    if let course = courseFromLines(
+                        lines(from: block.text),
+                        weekday: weekdayValue,
+                        fallbackPeriods: rowPeriods,
+                        isPending: pendingMark(style: block.style, text: block.text)
+                    ) {
+                        courses.append(course)
+                    }
+                }
+            } else {
+                let text = cell.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard text.count >= 2 else { continue }
+                for chunk in splitCellChunks(text) {
+                    if let course = courseFromLines(
+                        chunk,
+                        weekday: weekdayValue,
+                        fallbackPeriods: rowPeriods,
+                        isPending: pendingMark(style: nil, text: text)
+                    ) {
+                        courses.append(course)
+                    }
                 }
             }
         }
-        // 同名同时段去重（合并单元格可能重复回传）
+        // 同名同时段去重（合并单元格可能重复回传）；待筛选与已选上
+        // 同名同时段视为两条，不互相吞掉。
         var seen = Set<String>()
-        return courses.filter { seen.insert($0.mergeKey + "|" + ($0.weeksText ?? "")).inserted }
+        return courses.filter {
+            seen.insert(
+                $0.mergeKey + "|" + ($0.weeksText ?? "")
+                    + "|" + ($0.isPendingSelection == true ? "pending" : "selected")
+            ).inserted
+        }
+    }
+
+    /// 待筛选判定（页面图例：红色斜体为待筛选、蓝色为已选上）：
+    /// 文本/class 明示待筛选，或文字颜色红占优 → 待筛选；
+    /// 蓝占优 → 已选上；无特征 → nil（未区分）。
+    /// 斜体单独出现不判（可能是其他强调），只作红色的佐证记录。
+    static func pendingMark(
+        style: PageCapturePayload.BlockStyle?, text: String
+    ) -> Bool? {
+        if text.contains("待筛选") { return true }
+        let className = (style?.className ?? "").lowercased()
+        if className.contains("待筛选") || className.contains("pending")
+            || className.contains("unselected") {
+            return true
+        }
+        guard let color = style?.color,
+              let rgb = rgbComponents(color)
+        else { return nil }
+        if rgb.red >= 150, rgb.red - rgb.green >= 60, rgb.red - rgb.blue >= 60 {
+            return true
+        }
+        if rgb.blue >= 100, rgb.blue - rgb.red >= 40, rgb.blue - rgb.green >= 20 {
+            return false
+        }
+        return nil
+    }
+
+    /// "rgb(255, 0, 0)" / "rgba(0, 0, 255, 1)" → 分量。
+    private static func rgbComponents(
+        _ color: String
+    ) -> (red: Int, green: Int, blue: Int)? {
+        let numbers = ZhengfangScheduleParser.integers(in: color)
+        guard numbers.count >= 3 else { return nil }
+        return (numbers[0], numbers[1], numbers[2])
+    }
+
+    private static func lines(from text: String) -> [String] {
+        let raw = text
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        // 单行课块（如以「；」「 / 」「 · 」分隔）再拆一层。
+        if raw.count == 1, let only = raw.first,
+           only.contains("；") || only.contains(" / ")
+            || only.contains(" · ") || only.contains(" | ") {
+            return only
+                .components(separatedBy: CharacterSet(charactersIn: "；"))
+                .flatMap { $0.components(separatedBy: " / ") }
+                .flatMap { $0.components(separatedBy: " · ") }
+                .flatMap { $0.components(separatedBy: " | ") }
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        return raw
     }
 
     private static func splitCellChunks(_ text: String) -> [[String]] {
         // 以空行为界切多门课；无空行则整格一门。
         let groups = text.components(separatedBy: "\n\n")
-        return groups.map { group in
-            group.split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-        }.filter { !$0.isEmpty }
+        return groups.map { lines(from: $0) }.filter { !$0.isEmpty }
     }
 
-    private static func courseFromChunk(
-        _ lines: [String], weekday: Int, periods: (start: Int, end: Int)
+    /// 课块行解析（列表/网格共用）：课程名/节次范围/周次范围/
+    /// 教师/地点，标签行与无标签行都认；节次优先课块内范围，
+    /// 其次行首节次，最后兜底 1-2 节。
+    private static func courseFromLines(
+        _ lines: [String], weekday: Int,
+        fallbackPeriods: (start: Int, end: Int)?,
+        isPending: Bool?
     ) -> Course? {
-        guard let name = lines.first, name.count >= 2,
-              !name.contains("星期"), ZhengfangScheduleParser.parseWeeks(name).isEmpty
-        else { return nil }
+        // 课程名：第一行非节次/周次/星期/标签的行。
+        var name: String?
         var teacher = ""
         var location = ""
         var weeksText = ""
-        for line in lines.dropFirst() {
-            if line.contains("周"), weeksText.isEmpty,
-               !ZhengfangScheduleParser.parseWeeks(line).isEmpty {
-                weeksText = line
-            } else if line.hasPrefix("教师") || line.hasPrefix("老师") {
-                teacher = valueAfterColon(line)
-            } else if line.hasPrefix("地点") || line.hasPrefix("教室") {
-                location = valueAfterColon(line)
+        var periods: (start: Int, end: Int)?
+        for line in lines {
+            let cleaned = line
+                .replacingOccurrences(of: "待筛选", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if cleaned.isEmpty { continue }
+            if isHeaderLine(cleaned) {
+                continue
+            } else if cleaned.hasPrefix("周次") || cleaned.hasPrefix("节次") {
+                let value = valueAfterColon(cleaned)
+                if weeksText.isEmpty,
+                   !ZhengfangScheduleParser.parseWeeks(value).isEmpty {
+                    weeksText = value
+                } else if periods == nil {
+                    periods = ZhengfangScheduleParser.parsePeriodText(value)
+                }
+            } else if cleaned.contains("周"), !cleaned.contains("星期"),
+               weeksText.isEmpty,
+               !ZhengfangScheduleParser.parseWeeks(cleaned).isEmpty,
+               ZhengfangScheduleParser.integers(in: cleaned).count >= 1,
+               cleaned.count <= 30 {
+                weeksText = cleaned
+            } else if cleaned.contains("节"), periods == nil,
+                      let parsed = ZhengfangScheduleParser.parsePeriodText(cleaned),
+                      cleaned.count <= 16 {
+                periods = parsed
+            } else if cleaned.hasPrefix("课程名") || cleaned.hasPrefix("课程：")
+                || cleaned.hasPrefix("课程:") {
+                if name == nil { name = valueAfterColon(cleaned) }
+            } else if cleaned.hasPrefix("教师") || cleaned.hasPrefix("老师") {
+                teacher = valueAfterColon(cleaned)
+            } else if cleaned.hasPrefix("地点") || cleaned.hasPrefix("教室")
+                || cleaned.hasPrefix("上课地点") {
+                location = valueAfterColon(cleaned)
+            } else if name == nil {
+                // 课程名行可能带节次后缀，如「高等数学(1-2节)」。
+                name = stripPeriodSuffix(cleaned)
+                if periods == nil, cleaned.contains("节") {
+                    periods = ZhengfangScheduleParser.parsePeriodText(cleaned)
+                }
+            } else if location.isEmpty, looksLikeLocation(cleaned) {
+                location = cleaned
+            } else if teacher.isEmpty, looksLikeTeacher(cleaned) {
+                teacher = cleaned
             } else if location.isEmpty {
-                location = line
+                location = cleaned
             } else if teacher.isEmpty {
-                teacher = line
+                teacher = cleaned
             }
         }
+        guard let name, name.count >= 2, !name.contains("星期"),
+              ZhengfangScheduleParser.parseWeeks(name).isEmpty
+        else { return nil }
+        let period = periods ?? fallbackPeriods ?? (1, 2)
         return Course(
-            id: "page|\(name)|\(weekday)|\(periods.start)-\(periods.end)|\(weeksText)",
+            id: "page|\(name)|\(weekday)|\(period.start)-\(period.end)|\(weeksText)"
+                + (isPending == true ? "|pending" : ""),
             name: name, teacher: teacher, location: location,
             weekday: weekday,
-            startPeriod: periods.start, endPeriod: periods.end,
+            startPeriod: period.start, endPeriod: period.end,
             weeks: ZhengfangScheduleParser.parseWeeks(weeksText),
             weeksText: weeksText.isEmpty ? nil : weeksText,
-            courseCode: nil, className: nil
+            courseCode: nil, className: nil,
+            isPendingSelection: isPending
         )
+    }
+
+    /// 表头/分组行（星期、时间段、上午/下午/晚上），不是课程内容。
+    private static func isHeaderLine(_ line: String) -> Bool {
+        if ["时间段", "上午", "下午", "晚上", "中午"].contains(line) {
+            return true
+        }
+        if line.count <= 14, line.contains("月"), line.contains("日"),
+           ZhengfangScheduleParser.integers(in: line).count >= 2 {
+            return true
+        }
+        return line.count <= 5
+            && (line.hasPrefix("星期") || line.hasPrefix("周"))
+            && weekday(fromHeader: line) != nil
+    }
+
+    /// 去掉课程名尾部的节次标注，如「高等数学（1-2节）」→「高等数学」。
+    private static func stripPeriodSuffix(_ line: String) -> String {
+        for opener in ["(", "（"] {
+            if let range = line.range(of: opener),
+               line[range.lowerBound...].contains("节") {
+                let head = String(line[..<range.lowerBound])
+                    .trimmingCharacters(in: .whitespaces)
+                if head.count >= 2 { return head }
+            }
+        }
+        return line
+    }
+
+    /// 无标签地点行启发式：含数字/连字符或楼宇关键词。
+    private static func looksLikeLocation(_ line: String) -> Bool {
+        if line.count > 24 { return false }
+        let keywords = ["楼", "室", "教", "实验", "机房", "体育", "操场", "校区", "馆"]
+        if keywords.contains(where: { line.contains($0) }) { return true }
+        return line.contains("-") && line.contains(where: \.isNumber)
+    }
+
+    /// 无标签教师行启发式：短、无数字（姓名或「张三等」）。
+    private static func looksLikeTeacher(_ line: String) -> Bool {
+        line.count <= 8 && !line.contains(where: \.isNumber)
     }
 
     private static func weekday(fromHeader header: String) -> Int? {
@@ -219,14 +462,15 @@ enum SchedulePageCapture {
     static func parseGrades(
         payload: PageCapturePayload, captured: [CapturedResponse]
     ) -> [GradeRecord] {
-        for response in captured {
+        // 最新响应优先（自动切学期重新查询后旧响应也在列表里）。
+        for response in captured.reversed() {
             if let data = response.body.data(using: .utf8),
                let grades = try? AcademicParsers.parseGrades(data: data),
                !grades.isEmpty {
                 return grades
             }
         }
-        return tableRows(payload).compactMap { row -> Course? in
+        return tableRows(payload).compactMap { row -> GradeRecord? in
             guard let name = row.value(for: ["课程名称", "课程名", "课程"]) else { return nil }
             let score = row.value(for: ["成绩", "总评", "分数"]) ?? ""
             return GradeRecord(
@@ -246,14 +490,14 @@ enum SchedulePageCapture {
     static func parseExams(
         payload: PageCapturePayload, captured: [CapturedResponse]
     ) -> [ExamRecord] {
-        for response in captured {
+        for response in captured.reversed() {
             if let data = response.body.data(using: .utf8),
                let exams = try? AcademicParsers.parseExams(data: data),
                !exams.isEmpty {
                 return exams
             }
         }
-        return tableRows(payload).compactMap { row -> Course? in
+        return tableRows(payload).compactMap { row -> ExamRecord? in
             guard let name = row.value(for: ["课程名称", "课程名", "课程"]) else { return nil }
             let time = row.value(for: ["考试时间", "时间", "日期"]) ?? ""
             let dates = AcademicParsers.parseExamDates(time)
@@ -275,14 +519,14 @@ enum SchedulePageCapture {
     static func parseEmptyRooms(
         payload: PageCapturePayload, captured: [CapturedResponse]
     ) -> [EmptyRoom] {
-        for response in captured {
+        for response in captured.reversed() {
             if let data = response.body.data(using: .utf8),
                let rooms = try? AcademicParsers.parseEmptyRooms(data: data),
                !rooms.isEmpty {
                 return rooms
             }
         }
-        return tableRows(payload).compactMap { row -> Course? in
+        return tableRows(payload).compactMap { row -> EmptyRoom? in
             guard let name = row.value(for: ["教室名称", "教室", "场地名称", "场地"])
             else { return nil }
             return EmptyRoom(
@@ -317,7 +561,7 @@ enum SchedulePageCapture {
         return result
     }
 
-    // MARK: - 门户首页日程（轻量兜底 / 今日课程数据源）
+    // MARK: - 门户个人日程（轻量兜底 / 今日课程数据源）
 
     /// 门户日程覆盖范围（预览标注用，无法判定时按当天）。
     enum PortalCoverage: String {
@@ -333,7 +577,7 @@ enum SchedulePageCapture {
         payload: PageCapturePayload, captured: [CapturedResponse]
     ) -> (courses: [Course], coverage: PortalCoverage) {
         var courses: [Course] = []
-        for response in captured {
+        for response in captured.reversed() {
             guard let data = response.body.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data)
             else { continue }
@@ -341,6 +585,9 @@ enum SchedulePageCapture {
         }
         if courses.isEmpty {
             courses = portalCoursesFromTables(payload)
+        }
+        if courses.isEmpty {
+            courses = portalCoursesFromScheduleItems(payload)
         }
         var seen = Set<String>()
         let unique = courses.filter { seen.insert($0.mergeKey).inserted }
@@ -372,7 +619,7 @@ enum SchedulePageCapture {
         let weekdayText = ZhengfangScheduleParser.string(row, ["xqj", "weekday", "xq"])
         guard timeText != nil || weekdayText != nil else { return nil }
 
-        let weekday = weekdayText.flatMap(Int.init)
+        let weekdayValue = weekdayText.flatMap(Int.init)
             ?? weekday(fromHeader: weekdayText ?? "")
             ?? AcademicCalendar.weekday()
         var parsedPeriods = timeText.flatMap { ZhengfangScheduleParser.parsePeriodText($0) }
@@ -383,13 +630,13 @@ enum SchedulePageCapture {
         let period = parsedPeriods ?? (1, 2)
         let weeksText = ZhengfangScheduleParser.string(row, ["zcd", "weeks", "zc"]) ?? ""
         return Course(
-            id: "portal|\(name)|\(weekday)|\(period.start)-\(period.end)",
+            id: "portal|\(name)|\(weekdayValue)|\(period.start)-\(period.end)",
             name: name,
             teacher: ZhengfangScheduleParser.string(row, ["xm", "teacher", "jsxm"]) ?? "",
             location: ZhengfangScheduleParser.string(
                 row, ["cdmc", "location", "jxdd", "room", "dd"]
             ) ?? "",
-            weekday: min(max(weekday, 1), 7),
+            weekday: min(max(weekdayValue, 1), 7),
             startPeriod: period.start, endPeriod: period.end,
             weeks: ZhengfangScheduleParser.parseWeeks(weeksText),
             weeksText: weeksText.isEmpty ? nil : weeksText,
@@ -405,17 +652,44 @@ enum SchedulePageCapture {
             let time = row.value(for: ["时间", "节次", "上课时间"]) ?? ""
             let period = ZhengfangScheduleParser.parsePeriodText(time)
                 ?? periods(fromClockText: time) ?? (1, 2)
-            let weekday = row.value(for: ["星期", "周几"])
+            let weekdayValue = row.value(for: ["星期", "周几"])
                 .flatMap { weekday(fromHeader: $0) } ?? AcademicCalendar.weekday()
             return Course(
-                id: "portal|\(name)|\(weekday)|\(period.start)-\(period.end)",
+                id: "portal|\(name)|\(weekdayValue)|\(period.start)-\(period.end)",
                 name: name,
                 teacher: row.value(for: ["教师", "老师"]) ?? "",
                 location: row.value(for: ["地点", "教室"]) ?? "",
-                weekday: weekday,
+                weekday: weekdayValue,
                 startPeriod: period.start, endPeriod: period.end,
                 weeks: [], weeksText: nil, courseCode: nil, className: nil
             )
+        }
+    }
+
+    /// 门户日程条目文本（课程名/地点/节次/教师，标签或分隔符形态）。
+    /// 门户把课表建模为系统日历事件、接口字段未抓到（待真机校准），
+    /// 这里只认带明确节次的条目，避免把日程页其他卡片误认成课程。
+    private static func portalCoursesFromScheduleItems(
+        _ payload: PageCapturePayload
+    ) -> [Course] {
+        (payload.scheduleItems ?? []).compactMap { item in
+            let itemLines = lines(from: item)
+            guard itemLines.contains(where: {
+                $0.contains("节")
+                    && ZhengfangScheduleParser.parsePeriodText($0) != nil
+            }) else { return nil }
+            let weekdayValue = itemLines
+                .compactMap { weekday(fromHeader: $0) }
+                .first ?? AcademicCalendar.weekday()
+            guard var course = courseFromLines(
+                itemLines, weekday: weekdayValue,
+                fallbackPeriods: nil, isPending: nil
+            ) else { return nil }
+            course.id = "portal|\(course.name)|\(weekdayValue)"
+                + "|\(course.startPeriod)-\(course.endPeriod)"
+            course.weeks = []
+            course.weeksText = nil
+            return course
         }
     }
 
@@ -455,7 +729,17 @@ enum SchedulePageCapture {
     ) -> String {
         var lines = ["[\(feature)·页面抓取]"]
         if let payload {
-            lines.append("页面：\(PortalDiagnostic.hostPath(of: URL(string: payload.url)) ?? "未知")")
+            // WebVPN 改写 URL 的编码段打码后再进诊断。
+            let pagePath = PortalDiagnostic.hostPath(of: URL(string: payload.url))
+                .map { PortalConfig.redactingWebVPNEncoding(in: $0) } ?? "未知"
+            lines.append("页面：\(pagePath)")
+            if let selection = payload.termSelection,
+               selection.yearText != nil || selection.semesterText != nil {
+                lines.append(
+                    "页面学期：\(selection.yearText ?? "?") 学年"
+                        + "第 \(selection.semesterText ?? "?") 学期"
+                )
+            }
             let f = payload.features
             lines.append(
                 "DOM：表格 \(f.tableCount) 个，#table1 \(f.hasTable1 ? "有" : "无")，"
@@ -470,8 +754,9 @@ enum SchedulePageCapture {
             lines.append("页面：未能读取（页面可能未加载完）")
         }
         lines.append("拦截响应：\(captured.count) 条")
-        for response in captured.prefix(5) {
-            lines.append("- \(response.hostPath)（\(response.body.utf8.count) 字节）")
+        for response in captured.suffix(5) {
+            let path = PortalConfig.redactingWebVPNEncoding(in: response.hostPath)
+            lines.append("- \(path)（\(response.body.utf8.count) 字节）")
             if let data = response.body.data(using: .utf8) {
                 lines.append("  摘要（脱敏）：\(PortalDiagnostic.redactedSnippet(from: data, limit: 200))")
             }

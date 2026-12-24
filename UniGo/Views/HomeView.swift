@@ -1,7 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// 今日首页：下一节课大卡、今日时间轴、余额卡、热水/校园码快捷。
+/// 今日首页：学期概览聚合卡（教学周/学期/假期倒计时，借鉴门户
+/// 首页聚合）、下一节课大卡、今日时间轴、余额卡（默认星号遮蔽
+/// 可切换，借鉴门户一卡通余额遮蔽）、热水/校园码/应用中心快捷。
 /// 课程数据读课表缓存 + 手动课程（与课表页同一口径），
 /// 不在此页发起教务请求；无缓存时引导去课表页导入/登录。
 struct HomeView: View {
@@ -12,10 +14,28 @@ struct HomeView: View {
     @State private var nextCourse: NextCourseFinder.NextCourse?
     @State private var nextExam: ExamRecord?
     @State private var scheduleUpdatedAt: Date?
+    /// 余额遮蔽（校园卡/趣智共用一个开关，默认遮蔽，与门户一致）
+    @AppStorage("home.balancesHidden") private var balancesHidden = true
 
     var body: some View {
         NavigationStack {
             List {
+                Section("学期概览") {
+                    LabeledContent("学期", value: AcademicTerm.current().label)
+                    LabeledContent("教学周", value: teachingWeekLabel)
+                    if let next = HolidayCalendar.nextHoliday() {
+                        LabeledContent(
+                            "假期",
+                            value: next.daysUntil == 0
+                                ? "\(next.holiday.name)假期中"
+                                : "\(next.holiday.name) · \(next.daysUntil) 天后"
+                        )
+                    }
+                    Text("教学周按开学日期推算、放假安排待与正式通知核对，"
+                        + "以学校通知为准。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section {
                     if let next = nextCourse {
                         VStack(alignment: .leading, spacing: 6) {
@@ -82,6 +102,11 @@ struct HomeView: View {
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                         }
+                                        if course.isPendingSelection == true {
+                                            Text("待筛选")
+                                                .font(.caption2)
+                                                .foregroundStyle(.red)
+                                        }
                                     }
                                     if !course.location.isEmpty {
                                         Text(course.location)
@@ -100,12 +125,29 @@ struct HomeView: View {
                     }
                 }
 
-                Section("校园卡余额") {
+                Section {
                     if let balance = snapshot.ecardBalance {
-                        LabeledContent("余额", value: balance)
+                        LabeledContent(
+                            "余额",
+                            value: balancesHidden ? "••••" : balance
+                        )
                     } else {
                         Label("打开科港 ecard 后显示余额", systemImage: "creditcard")
                             .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    HStack {
+                        Text("校园卡余额")
+                        Spacer()
+                        Button {
+                            balancesHidden.toggle()
+                        } label: {
+                            Image(systemName: balancesHidden
+                                ? "eye.slash" : "eye")
+                        }
+                        .accessibilityLabel(
+                            balancesHidden ? "显示余额" : "遮蔽余额"
+                        )
                     }
                 }
                 Section("热水") {
@@ -117,7 +159,11 @@ struct HomeView: View {
                                 "宿舍热水",
                                 value: quzhi.isWaterRunning
                                     ? "用水进行中"
-                                    : (quzhi.balanceYuan.map { String(format: "¥%.2f", $0) } ?? "—")
+                                    : (balancesHidden
+                                        ? "••••"
+                                        : (quzhi.balanceYuan.map {
+                                            String(format: "¥%.2f", $0)
+                                        } ?? "—"))
                             )
                         } else {
                             Label("宿舍热水", systemImage: "drop")
@@ -144,6 +190,13 @@ struct HomeView: View {
                         Label("科港 ecard", systemImage: "creditcard")
                     }
                 }
+                Section("应用中心") {
+                    NavigationLink {
+                        AppCenterView()
+                    } label: {
+                        Label("全部应用", systemImage: "square.grid.2x2")
+                    }
+                }
             }
             .navigationTitle("UniGo")
             .refreshable {
@@ -160,6 +213,14 @@ struct HomeView: View {
                 Text(EcardMiniProgram.guideText)
             }
         }
+    }
+
+    private var teachingWeekLabel: String {
+        let week = AcademicCalendar.weekNumber()
+        if week > AcademicCalendar.maxWeek {
+            return "假期中（或学期已结束）"
+        }
+        return "第 \(week) 周"
     }
 
     // MARK: - 今日数据（缓存 + 手动课程，不发教务请求）

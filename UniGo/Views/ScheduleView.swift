@@ -493,6 +493,17 @@ struct ScheduleView: View {
                                                 )
                                                 .foregroundStyle(.secondary)
                                         }
+                                        if course.isPendingSelection == true {
+                                            Text("待筛选")
+                                                .font(.caption2)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(
+                                                    Color.red.opacity(0.12),
+                                                    in: Capsule()
+                                                )
+                                                .foregroundStyle(.red)
+                                        }
                                     }
                                     Text(courseSubtitle(course))
                                         .font(.subheadline)
@@ -698,6 +709,12 @@ private struct WeekGridView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                    if course.isPendingSelection == true {
+                        Text("待筛选")
+                            .font(.caption2)
+                            .italic()
+                            .foregroundStyle(.red)
+                    }
                     Spacer(minLength: 0)
                 }
                 .padding(4)
@@ -708,12 +725,14 @@ private struct WeekGridView: View {
                     alignment: .topLeading
                 )
                 .background(
-                    color(course).opacity(0.18),
+                    (course.isPendingSelection == true
+                        ? Color.red : color(course)).opacity(0.18),
                     in: RoundedRectangle(cornerRadius: 8)
                 )
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(color(course))
+                        .fill(course.isPendingSelection == true
+                            ? Color.red : color(course))
                         .frame(width: 3)
                         .padding(.vertical, 4)
                 }
@@ -726,6 +745,7 @@ private struct WeekGridView: View {
             )
             .accessibilityLabel(
                 "\(course.name)，\(course.periodLabel)，\(course.location)"
+                    + (course.isPendingSelection == true ? "，待筛选" : "")
             )
         }
     }
@@ -788,6 +808,9 @@ private struct CourseDetailView: View {
                     }
                     if course.isManual == true {
                         LabeledContent("来源", value: "手动添加")
+                    }
+                    if course.isPendingSelection == true {
+                        LabeledContent("选课状态", value: "待筛选（尚未选上）")
                     }
                 }
                 if onEdit != nil || onDelete != nil {

@@ -13,9 +13,10 @@ import Foundation
 ///    （见 AcademicImportView / SchedulePageCapture）；
 /// 2. 门户首页日程：my.just.edu.cn 首页当天/本周课程，
 ///    轻量兜底与今日课程数据源，合并去重不覆盖完整课表；
-/// 3. 本文件的原生接口路线：正方接口路径为公开逆向的常见值
-///    假设（课表 xskbcx_cxXsgrkb.html?gnmkdm=N2151 优先、
-///    旧假设 xskbcx_cxXsKb.html 并列兜底），未经真机校准。
+/// 3. 本文件的原生接口路线：课表接口已真机实测为 WebVPN 改写
+///    基址下 POST kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151
+///    （旧假设 xskbcx_cxXsKb.html 并列兜底）；成绩/考试/空教室
+///    接口仍为常见假设，未经真机校准。
 ///
 /// 成绩 / 考试 / 空教室同理：页面抓取优先，本文件接口兜底，
 /// 失败带可复制的脱敏诊断（不含 Cookie/学号/姓名）。
@@ -47,6 +48,11 @@ struct Course: Identifiable, Codable, Equatable {
     /// 手动添加的课程（本地存储，与同步课表合并展示，可删改）。
     /// 可选字段保证旧缓存 JSON 仍可解码。
     var isManual: Bool? = nil
+    /// 待筛选（尚未选上）：教务课表页红色斜体课块，蓝色为已选上
+    /// （2026-12-25 真机截图校准）。true = 待筛选；nil/false =
+    /// 已选上或来源未区分（接口/门户/手动）。可选字段保证旧缓存
+    /// JSON 仍可解码；导入预览默认不把待筛选混入保存，可勾选包含。
+    var isPendingSelection: Bool? = nil
 
     func isActive(inWeek week: Int) -> Bool {
         weeks.isEmpty || weeks.contains(week)
@@ -85,8 +91,9 @@ final class ZhengfangPortalService: PortalService {
 
     /// 一条教务访问路线：WebVPN 改写，或直连基址。
     private enum Route {
-        /// WebVPN 改写基址（登录容器里打开教务时捕获的
-        /// client.v.just.edu.cn/.../jwglxt 前缀，编码段无法自行构造）。
+        /// WebVPN 改写基址（登录容器里打开教务时按实测结构
+        /// client.v.just.edu.cn/http/webvpn<编码段>/jwglxt 捕获，
+        /// 编码段无法自行构造、只在本机复用）。
         case webVPN(String)
         case direct(String)
 
@@ -97,11 +104,15 @@ final class ZhengfangPortalService: PortalService {
             }
         }
 
-        /// 诊断用标签：只含域名+路径，不带查询串。
+        /// 诊断用标签：只含域名+路径，不带查询串；
+        /// WebVPN 改写基址的编码段一律打码，不进诊断/日志。
         var diagnosticLabel: String {
             switch self {
             case .webVPN(let base):
-                return "WebVPN \(PortalDiagnostic.hostPath(ofBase: base))"
+                let redacted = PortalConfig.redactingWebVPNEncoding(
+                    in: PortalDiagnostic.hostPath(ofBase: base)
+                )
+                return "WebVPN \(redacted)"
             case .direct(let base):
                 return "直连 \(PortalDiagnostic.hostPath(ofBase: base))"
             }
@@ -193,9 +204,10 @@ final class ZhengfangPortalService: PortalService {
     }
 
     private func fetchSchedule(term: AcademicTerm, route: Route) async throws -> [Course] {
-        // 待真机校准：正方课表接口公开逆向为
+        // 已真机实测：课表接口与课表页同 WebVPN 改写基址，
         //   POST {base}/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151
         //   body: xnm=<学年>&xqm=<学期码>&kzlx=ck&xsdm=
+        // （xqm 实值仍待核对，见 AcademicTerm 注释。）
         // 旧假设 xskbcx_cxXsKb.html 并列兜底；WebVPN 改写后路径不变。
         let paths = [
             "/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=\(PortalConfig.scheduleGnmkdm)",
@@ -400,7 +412,8 @@ final class ZhengfangPortalService: PortalService {
                 feature: feature,
                 route: route.diagnosticLabel,
                 httpStatus: response.statusCode,
-                finalHostPath: PortalDiagnostic.hostPath(of: response.url),
+                finalHostPath: PortalDiagnostic.hostPath(of: response.url)
+                    .map { PortalConfig.redactingWebVPNEncoding(in: $0) },
                 businessCode: businessCode(in: data),
                 responseBytes: data.count,
                 snippet: PortalDiagnostic.redactedSnippet(from: data),
@@ -431,7 +444,8 @@ final class ZhengfangPortalService: PortalService {
             feature: feature,
             route: route.diagnosticLabel,
             httpStatus: response.statusCode,
-            finalHostPath: PortalDiagnostic.hostPath(of: response.url),
+            finalHostPath: PortalDiagnostic.hostPath(of: response.url)
+                    .map { PortalConfig.redactingWebVPNEncoding(in: $0) },
             businessCode: businessCode(in: data),
             responseBytes: data.count,
             snippet: PortalDiagnostic.redactedSnippet(from: data),
@@ -449,7 +463,7 @@ final class ZhengfangPortalService: PortalService {
             httpStatus: nil,
             finalHostPath: path.flatMap {
                 PortalDiagnostic.hostPath(of: route.url(path: $0))
-            },
+            }.map { PortalConfig.redactingWebVPNEncoding(in: $0) },
             businessCode: nil,
             responseBytes: nil,
             snippet: nil,

@@ -7,9 +7,10 @@ import Foundation
 /// 与镇江校区共用同一门户。App 只打开官方 CAS 页让用户自己登录，
 /// 不接触、不保存门户密码。
 ///
-/// 待实测：教务系统域名与路径未实测。下方的候选地址按正方 jwglxt
-/// 常见部署形态列出，登录后先从门户首页链接里自动发现，找不到
-/// 才逐个试候选；也可在课表设置里手动填写教务地址覆盖。
+/// 教务经 WebVPN 的改写 URL 结构已真机实测（2026-12-25）：
+/// client.v.just.edu.cn/http/webvpn<编码段>/jwglxt/...，协议段为
+/// http（非 https）。直连候选地址仍作兜底；也可在课表设置里
+/// 手动填写教务地址覆盖。编码段只在本机缓存复用，不写日志/文档。
 enum PortalConfig {
     static let casHost = "ids2.just.edu.cn"
     static let portalHost = "my.just.edu.cn"
@@ -29,17 +30,40 @@ enum PortalConfig {
         URL(string: "https://\(portalHost)/")!
     }
 
+    /// 门户 SPA hash 路由（2026-12-25 实地扒取）：应用中心
+    /// #/appcenter、个人日程 #/schedule。课表在门户里建模为
+    /// 「系统日历」事件由后端聚合下发（非教务 iframe），日程页
+    /// 页签为我的日程/当天课程/我的日历；日程接口 URL/字段未
+    /// 抓到，门户导入靠容器内拦截请求或读 DOM，待真机校准。
+    static var portalAppCenterURL: URL {
+        URL(string: "https://\(portalHost)/#/appcenter")!
+    }
+
+    static var portalScheduleURL: URL {
+        URL(string: "https://\(portalHost)/#/schedule")!
+    }
+
     /// 官方 WebVPN 登录入口，用户在页面内完成统一身份认证。
     static var webVPNLoginURL: URL {
         URL(string: "https://\(webVPNEntryHost)/")!
     }
 
-    /// 登录容器打开教务时捕获的 WebVPN 改写基址
-    /// （形如 https://client.v.just.edu.cn/http/webvpn<编码段>/jwglxt）。
-    /// 编码段由网关生成、无法自行构造，只能捕获后复用；待真机实测。
+    /// 登录容器打开教务时捕获的 WebVPN 改写基址。已实测结构：
+    /// https://client.v.just.edu.cn/http/webvpn<编码段>/jwglxt
+    /// （网关外层 https，改写协议段为 http；兼容 https 协议段）。
+    /// 编码段由网关生成、无法自行构造，只能捕获后在本机复用；
+    /// 不得写入日志、诊断或文档（诊断里一律打码，见 PortalService）。
     static let webVPNAcademicBaseKey = "portal.webvpnAcademicBase"
     static var webVPNAcademicBase: String? {
-        get { UserDefaults.standard.string(forKey: webVPNAcademicBaseKey) }
+        get {
+            // 旧版本任意 /jwglxt 截取的缓存若不符合实测结构，直接作废，
+            // 等下次在容器里打开教务时按新结构重新捕获。
+            guard let stored = UserDefaults.standard
+                .string(forKey: webVPNAcademicBaseKey),
+                isWebVPNAcademicBase(stored)
+            else { return nil }
+            return stored
+        }
         set {
             if let newValue {
                 UserDefaults.standard.set(newValue, forKey: webVPNAcademicBaseKey)
@@ -49,14 +73,44 @@ enum PortalConfig {
         }
     }
 
-    /// 从 WebVPN 改写 URL 里截出到 /jwglxt 为止的基址并缓存。
+    /// 改写基址的实测结构：
+    /// scheme://client.v.just.edu.cn/(http|https)/webvpn<编码段>/jwglxt
+    /// 编码段为单个路径段（不含 / ? #）。
+    private static var webVPNAcademicBasePattern: String {
+        let host = NSRegularExpression.escapedPattern(for: webVPNGatewayHost)
+        return #"^https?://"# + host + #"/(?:http|https)/webvpn[^/?#\s]*/jwglxt"#
+    }
+
+    /// 字符串是否恰好是改写基址（到 /jwglxt 为止，无后续路径）。
+    static func isWebVPNAcademicBase(_ value: String) -> Bool {
+        value.range(
+            of: webVPNAcademicBasePattern + "$",
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
+    /// 从 WebVPN 改写 URL 里按实测结构截出到 /jwglxt 为止的基址并缓存。
+    /// 只认 /(http|https)/webvpn<编码段>/jwglxt 结构：网关登录页、
+    /// 其他应用的改写链接、直连 jwglxt 链接都不误捕获。
     @discardableResult
     static func captureWebVPNAcademicBase(from urlString: String) -> String? {
-        guard urlString.contains(webVPNGatewayHost),
-              let range = urlString.range(of: "/jwglxt") else { return nil }
-        let base = String(urlString[..<range.upperBound])
+        let pattern = webVPNAcademicBasePattern + #"(?=[/?#]|$)"#
+        guard let range = urlString.range(
+            of: pattern, options: [.regularExpression, .caseInsensitive]
+        ) else { return nil }
+        let base = String(urlString[range])
         webVPNAcademicBase = base
         return base
+    }
+
+    /// 诊断/展示用打码：把改写 URL 里的编码段替换为省略号，
+    /// 其余部分（域名、协议段、路径）保留便于定位问题。
+    static func redactingWebVPNEncoding(in text: String) -> String {
+        text.replacingOccurrences(
+            of: #"/(http|https)/webvpn[^/?#\s]*"#,
+            with: "/$1/webvpn…",
+            options: [.regularExpression, .caseInsensitive]
+        )
     }
 
     /// 教务地址手动覆盖（UserDefaults），如 https://jwglxt.example.edu.cn/jwglxt
@@ -75,8 +129,9 @@ enum PortalConfig {
         "https://jwxt.just.edu.cn/jwglxt",
     ]
 
-    /// 待实测：正方课表查询功能号（gnmkdm），不同学校配置可能不同；
-    /// 多数部署不校验或只校验登录态，错误时服务端可能返回无权限页。
+    /// 正方课表查询功能号（gnmkdm）已真机实测为 N2151：
+    /// 课表页 kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default，
+    /// 课表接口同基址 POST kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151。
     static let scheduleGnmkdm = "N2151"
     /// 待真机校准：成绩 / 考试 / 空教室的常见 gnmkdm 假设。
     /// 页面抓取路线优先（见 AcademicImportView），接口路线只作兜底；
@@ -85,7 +140,8 @@ enum PortalConfig {
     static let examsGnmkdm = "N358105"
     static let emptyRoomsGnmkdm = "N2155"
 
-    /// 教务页面路径假设（拼在 WebVPN 改写基址或直连基址之后）。
+    /// 教务页面路径（拼在 WebVPN 改写基址或直连基址之后）。
+    /// 课表页路径与 gnmkdm 已真机实测；成绩/考试/空教室仍为假设。
     /// 仅用于导入容器里的「打开课表页」等快捷按钮；拼错时用户
     /// 仍可在容器里手动点到目标页再点「导入当前页」。
     enum PagePath {
@@ -129,8 +185,13 @@ enum PortalConfig {
 
 /// 学期标识，对应正方 jwglxt 的 xnm（学年起始年）/ xqm（学期码）。
 ///
-/// 待实测：正方常见 xqm 编码为 3 = 第一学期（秋）、12 = 第二学期（春）、
-/// 16 = 第三学期（夏）；也有学校用 1 / 2。若实测不符，只改这里的映射。
+/// 页面下拉已实测：学年显示「2026-2027」、学期显示「1」「2」
+/// （显示序数，不等于 option 的 value/xqm 编码）。导入自动切学期时
+/// 按显示文本在页面 option 里找对应 value，不硬编码猜 xqm 编码
+/// （见 AcademicImportView 的切学期脚本）。
+/// 本地 xqm 仍用正方常见编码 3 = 第一学期（秋）、12 = 第二学期（春）、
+/// 16 = 第三学期（夏）作缓存与接口参数；原生接口的 xqm 实值待真机
+/// 核对，若不符只改这里的映射。
 struct AcademicTerm: Equatable, Hashable, Codable {
     /// 学年起始年，如 2026 表示 2026-2027 学年
     var xnm: Int
@@ -143,6 +204,29 @@ struct AcademicTerm: Equatable, Hashable, Codable {
     init(xnm: Int, xqm: Int) {
         self.xnm = xnm
         self.xqm = xqm
+    }
+
+    /// 学期序数（页面下拉显示值）：1 = 第一学期、2 = 第二学期、
+    /// 3 = 第三学期。无法识别的 xqm 返回 nil。
+    var semesterOrdinal: Int? {
+        switch xqm {
+        case Self.firstSemesterCode: return 1
+        case Self.secondSemesterCode: return 2
+        case 16: return 3
+        default: return nil
+        }
+    }
+
+    /// 按页面显示的学年起始年 + 学期序数构造（序数 1/2/3）。
+    init?(xnm: Int, semesterOrdinal: Int) {
+        let code: Int
+        switch semesterOrdinal {
+        case 1: code = Self.firstSemesterCode
+        case 2: code = Self.secondSemesterCode
+        case 3: code = 16
+        default: return nil
+        }
+        self.init(xnm: xnm, xqm: code)
     }
 
     var id: String { "\(xnm)-\(xqm)" }
@@ -349,6 +433,29 @@ enum HolidayCalendar {
             target >= Calendar.current.startOfDay(for: $0.start)
                 && target <= Calendar.current.startOfDay(for: $0.end)
         }?.name
+    }
+
+    /// 下一个假期（首页聚合卡倒计时用）：假期中返回当前假期与 0，
+    /// 否则返回最近的未来假期与距开始天数；表内无未来假期返回 nil。
+    static func nextHoliday(
+        from day: Date = Date()
+    ) -> (holiday: Holiday, daysUntil: Int)? {
+        let calendar = Calendar.current
+        let target = calendar.startOfDay(for: day)
+        for holiday in holidays2026_2027 {
+            let start = calendar.startOfDay(for: holiday.start)
+            let end = calendar.startOfDay(for: holiday.end)
+            if target >= start && target <= end {
+                return (holiday, 0)
+            }
+            if target < start {
+                let days = calendar.dateComponents(
+                    [.day], from: target, to: start
+                ).day ?? 0
+                return (holiday, days)
+            }
+        }
+        return nil
     }
 
     /// 某教学周内包含的节假日名称（去重，周次条提示用）。

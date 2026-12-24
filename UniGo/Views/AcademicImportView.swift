@@ -41,7 +41,7 @@ struct AcademicImportView: View {
         var shortcutLabel: String {
             switch self {
             case .schedule: return "打开课表页"
-            case .portalToday: return "打开门户首页"
+            case .portalToday: return "打开日程页"
             case .grades: return "打开成绩页"
             case .exams: return "打开考试页"
             case .emptyRooms: return "打开空教室页"
@@ -61,24 +61,35 @@ struct AcademicImportView: View {
         }
 
         var initialURL: URL {
-            // 门户校外可直达，不需 WebVPN；教务经 WebVPN 登录。
-            self == .portalToday ? PortalConfig.portalURL : PortalConfig.webVPNLoginURL
+            // 门户校外可直达，不需 WebVPN：直达个人日程 hash 路由
+            // （未登录会先跳 CAS，登录后回跳门户再进日程页）；
+            // 教务经 WebVPN 登录。
+            self == .portalToday
+                ? PortalConfig.portalScheduleURL
+                : PortalConfig.webVPNLoginURL
         }
 
         var guideSteps: [String] {
             switch self {
             case .portalToday:
                 return [
-                    "1. 登录信息门户（校外可直达）",
-                    "2. 等首页日程加载出当天/本周课程",
-                    "3. 点「导入当前页」抓取",
+                    "1. 登录信息门户（校外可直达，已直达个人日程页）",
+                    "2. 切到「当天课程」或「我的日程」，等课程渲染出来",
+                    "3. 点「导入当前页」抓取（门户日程接口待真机校准，抓不到请复制诊断）",
                     "4. 预览确认后合并保存（只补缺，不覆盖完整学期课表）",
                 ]
             case .schedule:
                 return [
                     "1. 登录 WebVPN（统一身份认证）",
                     "2. 在页面里打开教务系统并点到课表页",
-                    "3. 点「导入当前页」抓取课表",
+                    "3. 点「导入当前页」（自动切到当前学年学期并查询，页面默认第二学期无需手动换）",
+                    "4. 预览确认后保存（红色待筛选课程默认不保存，可勾选包含）",
+                ]
+            case .grades, .exams:
+                return [
+                    "1. 登录 WebVPN（统一身份认证）",
+                    "2. 在页面里打开教务系统并点到\(featureName)页",
+                    "3. 点「导入当前页」（能自动切到当前学年学期时会先切换并查询）",
                     "4. 预览确认后保存",
                 ]
             default:
@@ -129,6 +140,12 @@ struct AcademicImportView: View {
     @State private var previewExams: [ExamRecord] = []
     @State private var previewRooms: [EmptyRoom] = []
     @State private var coverageLabel: String?
+    /// 页面当前选中学期标注（自动切换结果回填，预览核对用）
+    @State private var pageTermLabel: String?
+    /// 自动切学期的结果说明（成功/失败都不阻塞抓取，预览里明示）
+    @State private var termSwitchNote: String?
+    /// 待筛选课程是否包含进保存（默认不混入）
+    @State private var includePendingSelection = false
     @State private var saveMode: ScheduleViewModel.ImportMode = .replace
     @State private var showPreview = false
     @State private var failureMessage: String?
@@ -209,8 +226,11 @@ struct AcademicImportView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Button("导入当前页") { importCurrentPage() }
-                .buttonStyle(.borderedProminent)
+            Button(session.isPreparingImport ? "正在切换学期…" : "导入当前页") {
+                importCurrentPage()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(session.isPreparingImport)
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
@@ -219,7 +239,7 @@ struct AcademicImportView: View {
 
     private func openShortcut() {
         if kind == .portalToday {
-            session.load(PortalConfig.portalURL)
+            session.load(PortalConfig.portalScheduleURL)
             return
         }
         guard let path = kind.shortcutPath,
@@ -232,9 +252,75 @@ struct AcademicImportView: View {
         session.load(url)
     }
 
+    /// 点「导入当前页」：课表/成绩/考试先自动切到当前学年学期
+    /// （页面默认第二学期，秋季要第一学期），点查询等刷新后再抓取；
+    /// 切换失败不阻塞，按页面当前选中学期抓取并在预览标注核对。
     private func importCurrentPage() {
+        includePendingSelection = false
+        pageTermLabel = nil
+        termSwitchNote = nil
+        switch kind {
+        case .schedule, .grades, .exams:
+            let target = AcademicTerm.current()
+            // 会话负责切换/查询/等待，并只回传切换后的新响应，
+            // 避免旧学期 JSON 被误当成本次结果。
+            session.switchToCurrentTerm(target) { [self] result, captured in
+                if let result, result.found {
+                    term = target
+                    pageTermLabel = Self.termLabel(
+                        yearText: result.yearText,
+                        semesterText: result.semesterText
+                    ) ?? target.label
+                    if result.changed && !result.clickedQuery {
+                        termSwitchNote = "已自动切换下拉到当前学期，但未找到查询按钮，"
+                            + "页面数据可能未刷新，请核对课程后保存"
+                    } else {
+                        termSwitchNote = result.changed
+                            ? "已自动切换到当前学期并重新查询"
+                            : "页面已是当前学期\(result.clickedQuery ? "，已重新查询刷新" : "")"
+                    }
+                } else {
+                    if let selection = result?.selection,
+                       let pageTerm = selection.term {
+                        term = pageTerm
+                        pageTermLabel = Self.termLabel(
+                            yearText: selection.yearText,
+                            semesterText: selection.semesterText
+                        ) ?? pageTerm.label
+                        termSwitchNote = "未能自动切换到当前学期（\(target.label)），"
+                            + "已按页面当前选中学期抓取，请核对"
+                    } else {
+                        termSwitchNote = "未找到学年/学期下拉，已按页面当前内容抓取，"
+                            + "请核对预览学期"
+                    }
+                }
+                captureAndPreview(captured: captured)
+            }
+        case .portalToday, .emptyRooms:
+            captureAndPreview(captured: session.captured)
+        }
+    }
+
+    private static func termLabel(yearText: String?, semesterText: String?) -> String? {
+        guard let yearText, !yearText.isEmpty else { return nil }
+        if let semesterText, !semesterText.isEmpty {
+            return "\(yearText) 学年第 \(semesterText) 学期"
+        }
+        return "\(yearText) 学年"
+    }
+
+    private func captureAndPreview(captured: [CapturedResponse]) {
         session.captureCurrentPage { payload in
-            let captured = session.captured
+            // 切学期脚本没读到选中项时，用 DOM 抓取带回的兜底标注。
+            if pageTermLabel == nil, let selection = payload.termSelection {
+                pageTermLabel = Self.termLabel(
+                    yearText: selection.yearText,
+                    semesterText: selection.semesterText
+                )
+                if kind == .schedule, let pageTerm = selection.term {
+                    term = pageTerm
+                }
+            }
             switch kind {
             case .schedule:
                 previewCourses = SchedulePageCapture.parseSchedule(
@@ -248,7 +334,7 @@ struct AcademicImportView: View {
                     payload: payload, captured: captured
                 )
                 previewCourses = result.courses
-                coverageLabel = "门户首页日程 · 覆盖\(result.coverage.rawValue)"
+                coverageLabel = "门户个人日程 · 覆盖\(result.coverage.rawValue)"
                 // 门户日程只合并补缺，绝不覆盖完整学期课表。
                 saveMode = .merge
                 presentPreview(isEmpty: previewCourses.isEmpty, payload: payload)
@@ -286,8 +372,20 @@ struct AcademicImportView: View {
 
     // MARK: - 预览确认
 
+    /// 待筛选（红色斜体，尚未选上）的时段数。
+    private var pendingCount: Int {
+        previewCourses.filter { $0.isPendingSelection == true }.count
+    }
+
+    /// 实际保存的课程：待筛选默认不混入，勾选后才包含。
+    private var effectivePreviewCourses: [Course] {
+        includePendingSelection
+            ? previewCourses
+            : previewCourses.filter { $0.isPendingSelection != true }
+    }
+
     private var conflictCount: Int {
-        previewCourses.filter { candidate in
+        effectivePreviewCourses.filter { candidate in
             existingCourses.contains {
                 $0.weekday == candidate.weekday
                     && $0.startPeriod <= candidate.endPeriod
@@ -304,10 +402,10 @@ struct AcademicImportView: View {
             existingCourses.map { ($0.mergeKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let importedKeys = Set(previewCourses.map(\.mergeKey))
-        let added = previewCourses.filter { existingByKey[$0.mergeKey] == nil }.count
+        let importedKeys = Set(effectivePreviewCourses.map(\.mergeKey))
+        let added = effectivePreviewCourses.filter { existingByKey[$0.mergeKey] == nil }.count
         let removed = existingCourses.filter { !importedKeys.contains($0.mergeKey) }.count
-        let changed = previewCourses.filter { candidate in
+        let changed = effectivePreviewCourses.filter { candidate in
             guard let existing = existingByKey[candidate.mergeKey] else { return false }
             return existing.location != candidate.location
                 || existing.teacher != candidate.teacher
@@ -327,7 +425,25 @@ struct AcademicImportView: View {
                     if let coverageLabel {
                         LabeledContent("数据来源", value: coverageLabel)
                     }
+                    if let pageTermLabel {
+                        LabeledContent("页面学期", value: pageTermLabel)
+                    }
+                    if let termSwitchNote {
+                        Text(termSwitchNote)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     previewSummary
+                    if pendingCount > 0 {
+                        Toggle(
+                            "包含待筛选课程（\(pendingCount) 个时段，尚未选上）",
+                            isOn: $includePendingSelection
+                        )
+                        Text("待筛选为教务课表页红色斜体课块，默认不保存；"
+                            + "勾选后一并保存并保留待筛选标记。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     if kind == .schedule || kind == .portalToday {
                         Picker("学期", selection: $term) {
                             ForEach(termOptions, id: \.id) { option in
@@ -384,7 +500,12 @@ struct AcademicImportView: View {
     private var previewSummary: some View {
         switch kind {
         case .schedule, .portalToday:
-            LabeledContent("课程时段", value: "\(previewCourses.count) 个")
+            LabeledContent(
+                "课程时段",
+                value: pendingCount > 0
+                    ? "\(effectivePreviewCourses.count) 个（另有待筛选 \(pendingCount) 个）"
+                    : "\(previewCourses.count) 个"
+            )
         case .grades:
             LabeledContent("成绩", value: "\(previewGrades.count) 门")
             if let gpa = GradeSummary.weightedGPA(previewGrades) {
@@ -404,7 +525,24 @@ struct AcademicImportView: View {
             case .schedule, .portalToday:
                 ForEach(previewCourses) { course in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(course.name).font(.body.weight(.medium))
+                        HStack(spacing: 6) {
+                            Text(course.name)
+                                .font(course.isPendingSelection == true
+                                    ? Font.body.weight(.medium).italic()
+                                    : Font.body.weight(.medium))
+                                .foregroundStyle(
+                                    course.isPendingSelection == true
+                                        ? Color.red : Color.primary
+                                )
+                            if course.isPendingSelection == true {
+                                Text("待筛选")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.red.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(.red)
+                            }
+                        }
                         Text(courseLine(course))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -447,7 +585,7 @@ struct AcademicImportView: View {
     private func savePreview() {
         switch kind {
         case .schedule, .portalToday:
-            onSaveCourses?(previewCourses, term, saveMode)
+            onSaveCourses?(effectivePreviewCourses, term, saveMode)
         case .grades:
             onSaveGrades?(previewGrades)
         case .exams:
@@ -468,6 +606,8 @@ final class PageCaptureSession: NSObject, ObservableObject,
     WKNavigationDelegate, WKScriptMessageHandler
 {
     @Published var isLoading = true
+    /// 自动切学期/等刷新中（禁用导入按钮防重复点）
+    @Published var isPreparingImport = false
     @Published var hint: String?
     @Published private(set) var captured: [CapturedResponse] = []
 
@@ -496,6 +636,279 @@ final class PageCaptureSession: NSObject, ObservableObject,
             }
             DispatchQueue.main.async { completion(payload) }
         }
+    }
+
+    /// 自动切到当前学年学期并点查询，等数据刷新后回传结果与
+    /// 本次应使用的拦截响应（切换后只认新响应，防旧学期串话）。
+    /// 找不到下拉/目标学期不在 option 里时不阻塞：回传页面当前
+    /// 选中项，调用方按现状抓取并在预览标注。
+    func switchToCurrentTerm(
+        _ target: AcademicTerm,
+        completion: @escaping (PageTermSwitchResult?, [CapturedResponse]) -> Void
+    ) {
+        guard let webView, let ordinal = target.semesterOrdinal else {
+            completion(nil, captured)
+            return
+        }
+        isPreparingImport = true
+        // 重新查询可能返回与之前完全相同的响应体，清掉去重键，
+        // 否则新响应会被当重复丢弃；旧响应过多时只留最近几条。
+        capturedKeys.removeAll()
+        if captured.count > 10 {
+            captured = Array(captured.suffix(10))
+        }
+        let startCount = captured.count
+        let script = Self.termSwitchScript(year: target.xnm, ordinal: ordinal)
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
+            guard let self else { return }
+            let decoded: PageTermSwitchResult? = {
+                guard let text = result as? String,
+                      let data = text.data(using: .utf8)
+                else { return nil }
+                return try? JSONDecoder().decode(
+                    PageTermSwitchResult.self, from: data
+                )
+            }()
+            DispatchQueue.main.async {
+                guard let decoded, decoded.found else {
+                    self.isPreparingImport = false
+                    completion(decoded, self.captured)
+                    return
+                }
+                // 已切换/已点查询：等新响应或 DOM 刷新（至少约 0.9 秒，
+                // 最多约 3 秒），再抓取；只回传切换后的新响应。
+                self.waitForRefresh(
+                    startCount: startCount,
+                    earliest: Date().addingTimeInterval(0.9),
+                    deadline: Date().addingTimeInterval(3.0)
+                ) {
+                    self.isPreparingImport = false
+                    completion(
+                        decoded,
+                        Array(self.captured.dropFirst(startCount))
+                    )
+                }
+            }
+        }
+    }
+
+    /// 轮询等待查询刷新：新拦截响应到达且过了最短等待即完成，
+    /// 超时也完成（DOM 可能已刷新，靠 DOM 解析）。
+    private func waitForRefresh(
+        startCount: Int, earliest: Date, deadline: Date,
+        completion: @escaping () -> Void
+    ) {
+        let now = Date()
+        if now >= deadline || (now >= earliest && captured.count > startCount) {
+            completion()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            self.waitForRefresh(
+                startCount: startCount, earliest: earliest,
+                deadline: deadline, completion: completion
+            )
+        }
+    }
+
+    /// 切学期脚本：按显示文本在学年/学期下拉的 option 里找目标项
+    /// （学年「2026-2027」、学期显示「1」「2」），选中其实际 value，
+    /// 不硬编码猜 xqm 编码；dispatch change 后点击「查询」按钮。
+    /// 下拉定位：#xnm/#xqm 或 name 匹配优先，其次按 option 形态
+    /// + 邻近「学年/学期」标签兜底；同源 iframe 一并查找。
+    static func termSwitchScript(year: Int, ordinal: Int) -> String {
+        #"""
+        (function () {
+          var targetYear = \#(year);
+          var targetOrdinal = \#(ordinal);
+          function docs() {
+            var list = [document];
+            try {
+              var frames = document.querySelectorAll('iframe');
+              for (var i = 0; i < frames.length; i++) {
+                try {
+                  if (frames[i].contentDocument) {
+                    list.push(frames[i].contentDocument);
+                  }
+                } catch (e) {}
+              }
+            } catch (e) {}
+            return list;
+          }
+          function textOf(el) {
+            return ((el && (el.innerText || el.textContent)) || '')
+              .replace(/\s+/g, ' ').trim();
+          }
+          function optionsOf(sel) {
+            return Array.prototype.slice.call(sel.options || []);
+          }
+          function selectedText(sel) {
+            if (!sel || sel.selectedIndex < 0) return null;
+            var opt = sel.options[sel.selectedIndex];
+            return opt ? textOf(opt) : null;
+          }
+          function byIdOrName(doc, key) {
+            return doc.getElementById(key) ||
+              doc.querySelector('select[name="' + key + '"]') ||
+              doc.querySelector('select[id*="' + key + '"]') ||
+              doc.querySelector('select[name*="' + key + '"]');
+          }
+          function nearbyText(sel) {
+            var node = sel;
+            for (var i = 0; i < 4 && node && node.parentElement; i++) {
+              node = node.parentElement;
+              var t = textOf(node);
+              if (t && t.length <= 60) return t;
+            }
+            return '';
+          }
+          function looksLikeYearSelect(sel) {
+            return optionsOf(sel).some(function (opt) {
+              return /20\d{2}\s*[-—~]\s*20\d{2}/.test(textOf(opt));
+            });
+          }
+          function looksLikeSemesterSelect(sel) {
+            var texts = optionsOf(sel).map(textOf).filter(function (t) {
+              return t;
+            });
+            if (texts.length === 0 || texts.length > 4) return false;
+            var allOrdinal = texts.every(function (t) {
+              return /^第?[123](学期)?$/.test(t) ||
+                /^第[一二三]学期$/.test(t);
+            });
+            if (!allOrdinal) return false;
+            var hint = (sel.id || '') + ' ' + (sel.name || '') +
+              ' ' + nearbyText(sel);
+            return /xq|学期/.test(hint);
+          }
+          function findSelects(doc) {
+            var yearSel = byIdOrName(doc, 'xnm');
+            var semesterSel = byIdOrName(doc, 'xqm');
+            if (!yearSel || !semesterSel) {
+              var all = doc.querySelectorAll('select');
+              for (var i = 0; i < all.length; i++) {
+                if (!yearSel && looksLikeYearSelect(all[i])) {
+                  yearSel = all[i];
+                } else if (!semesterSel &&
+                           looksLikeSemesterSelect(all[i])) {
+                  semesterSel = all[i];
+                }
+              }
+            }
+            return { yearSel: yearSel, semesterSel: semesterSel };
+          }
+          function yearOptionIndex(sel) {
+            var opts = optionsOf(sel);
+            for (var i = 0; i < opts.length; i++) {
+              var t = textOf(opts[i]);
+              if (t.indexOf(String(targetYear)) >= 0 &&
+                  t.indexOf(String(targetYear + 1)) >= 0) return i;
+            }
+            for (var j = 0; j < opts.length; j++) {
+              if (String(opts[j].value) === String(targetYear) ||
+                  textOf(opts[j]).indexOf(String(targetYear)) === 0) {
+                return j;
+              }
+            }
+            return -1;
+          }
+          function semesterOptionIndex(sel) {
+            var opts = optionsOf(sel);
+            var chinese = ['一', '二', '三'][targetOrdinal - 1] || '';
+            for (var i = 0; i < opts.length; i++) {
+              var t = textOf(opts[i]);
+              if (t === String(targetOrdinal) ||
+                  t === '第' + targetOrdinal + '学期' ||
+                  t === targetOrdinal + '学期' ||
+                  t === chinese ||
+                  t === '第' + chinese + '学期') return i;
+            }
+            return -1;
+          }
+          function setSelected(sel, index) {
+            if (sel.selectedIndex === index) return false;
+            sel.selectedIndex = index;
+            var view = sel.ownerDocument.defaultView || window;
+            ['input', 'change'].forEach(function (type) {
+              try {
+                sel.dispatchEvent(new view.Event(type, { bubbles: true }));
+              } catch (e) {}
+            });
+            return true;
+          }
+          function findQueryButton(docList) {
+            var exact = null, fuzzy = null;
+            docList.forEach(function (doc) {
+              if (exact) return;
+              var byId = doc.getElementById('search_go') ||
+                doc.getElementById('searchBtn') ||
+                doc.getElementById('btnSearch');
+              if (byId) { exact = byId; return; }
+              var candidates = doc.querySelectorAll(
+                'button, a, input[type="button"], input[type="submit"]');
+              for (var i = 0; i < candidates.length; i++) {
+                var label = textOf(candidates[i]) ||
+                  String(candidates[i].value || '').trim();
+                if (label === '查询') { exact = candidates[i]; return; }
+                if (!fuzzy && label.indexOf('查询') >= 0 &&
+                    label.length <= 6) {
+                  fuzzy = candidates[i];
+                }
+              }
+            });
+            return exact || fuzzy;
+          }
+
+          var allDocs = docs();
+          var chosen = null;
+          for (var d = 0; d < allDocs.length; d++) {
+            var found = findSelects(allDocs[d]);
+            if (found.yearSel && found.semesterSel) {
+              chosen = { doc: allDocs[d], yearSel: found.yearSel,
+                         semesterSel: found.semesterSel };
+              break;
+            }
+            if (!chosen && (found.yearSel || found.semesterSel)) {
+              chosen = { doc: allDocs[d], yearSel: found.yearSel,
+                         semesterSel: found.semesterSel };
+            }
+          }
+          if (!chosen || !chosen.yearSel || !chosen.semesterSel) {
+            return JSON.stringify({
+              found: false, changed: false, clickedQuery: false,
+              yearText: chosen ? selectedText(chosen.yearSel) : null,
+              semesterText: chosen ? selectedText(chosen.semesterSel) : null
+            });
+          }
+          var yearIndex = yearOptionIndex(chosen.yearSel);
+          var semesterIndex = semesterOptionIndex(chosen.semesterSel);
+          if (yearIndex < 0 || semesterIndex < 0) {
+            return JSON.stringify({
+              found: false, changed: false, clickedQuery: false,
+              yearText: selectedText(chosen.yearSel),
+              semesterText: selectedText(chosen.semesterSel)
+            });
+          }
+          var changed = false;
+          if (setSelected(chosen.yearSel, yearIndex)) changed = true;
+          if (setSelected(chosen.semesterSel, semesterIndex)) {
+            changed = true;
+          }
+          var orderedDocs = [chosen.doc].concat(allDocs.filter(
+            function (doc) { return doc !== chosen.doc; }));
+          var button = findQueryButton(orderedDocs);
+          var clicked = false;
+          if (button) {
+            try { button.click(); clicked = true; } catch (e) {}
+          }
+          return JSON.stringify({
+            found: true, changed: changed, clickedQuery: clicked,
+            yearText: selectedText(chosen.yearSel),
+            semesterText: selectedText(chosen.semesterSel)
+          });
+        })();
+        """#
     }
 
     private static func emptyPayload(url: String) -> PageCapturePayload {
@@ -555,7 +968,9 @@ final class PageCaptureSession: NSObject, ObservableObject,
               let text = body["body"] as? String, !text.isEmpty
         else { return }
         let resolved = URL(string: rawURL, relativeTo: webView?.url)?.absoluteURL
-        let hostPath = PortalDiagnostic.hostPath(of: resolved) ?? "未知路径"
+        // WebVPN 编码段不进存储的路径标签（诊断展示用）。
+        let hostPath = PortalDiagnostic.hostPath(of: resolved)
+            .map { PortalConfig.redactingWebVPNEncoding(in: $0) } ?? "未知路径"
         let key = hostPath + "|" + String(text.hashValue)
         guard capturedKeys.insert(key).inserted, captured.count < 20 else { return }
         captured.append(CapturedResponse(hostPath: hostPath, body: text))
@@ -575,8 +990,8 @@ final class PageCaptureSession: NSObject, ObservableObject,
           var u = String(url || '');
           var looksJSON = /^\s*[\[{]/.test(text);
           if (!looksJSON) return;
-          var urlHit = /(kbcx|cjcx|kscx|cdjy|schedule|course|kbList)/i.test(u);
-          var bodyHit = /(kbList|kcmc|courseName)/.test(text.slice(0, 4000));
+          var urlHit = /(kbcx|cjcx|kscx|cdjy|schedule|course|calendar|kbList)/i.test(u);
+          var bodyHit = /(kbList|kcmc|courseName|课程名|节次)/.test(text.slice(0, 4000));
           if (!urlHit && !bodyHit) return;
           window.webkit.messageHandlers.unigoCapture.postMessage(
             { type: 'response', url: u, body: text });
@@ -611,8 +1026,11 @@ final class PageCaptureSession: NSObject, ObservableObject,
     })();
     """#
 
-    /// DOM 提取：课表网格单元格、kblist 列表课块、全部表格行文本、
-    /// DOM 特征计数。同源 iframe 一并遍历（正方常用 iframe 嵌页）。
+    /// DOM 提取：课表网格单元格（含课块样式特征）、kblist 列表课块、
+    /// 全部表格行文本、学年/学期选中项、门户日程条目、DOM 特征计数。
+    /// 网格按 rowspan/colspan 展开有效列，表头行按「星期」定位
+    /// （时间段/节次两列在前时星期一不是第 1 列）。
+    /// 同源 iframe 一并遍历（正方常用 iframe 嵌页）。
     static let domExtractionScript = #"""
     (function () {
       function txt(el) {
@@ -633,11 +1051,84 @@ final class PageCaptureSession: NSObject, ObservableObject,
         }
       } catch (e) {}
 
+      // 课块样式特征：子树里饱和度最高的文字颜色 + 是否斜体 + class。
+      // 页面图例红色斜体=待筛选、蓝色=已选上，原生层据此判定。
+      function styleOf(el) {
+        var classes = [];
+        var bestColor = null, bestSaturation = 40, italic = false;
+        var nodes = [el];
+        try {
+          var descendants = el.querySelectorAll('*');
+          for (var i = 0; i < Math.min(descendants.length, 40); i++) {
+            nodes.push(descendants[i]);
+          }
+        } catch (e) {}
+        var view = el.ownerDocument ? el.ownerDocument.defaultView : null;
+        nodes.forEach(function (node) {
+          if (typeof node.className === 'string' && node.className) {
+            classes.push(node.className);
+          }
+          if (!view || !view.getComputedStyle) return;
+          try {
+            var style = view.getComputedStyle(node);
+            if (style.fontStyle === 'italic' ||
+                style.fontStyle === 'oblique') italic = true;
+            var match = String(style.color || '').match(/\d+/g);
+            if (match && match.length >= 3) {
+              var r = +match[0], g = +match[1], b = +match[2];
+              var saturation = Math.max(r, g, b) - Math.min(r, g, b);
+              if (saturation > bestSaturation) {
+                bestSaturation = saturation;
+                bestColor = style.color;
+              }
+            }
+          } catch (e) {}
+        });
+        return {
+          className: classes.join(' ').slice(0, 200),
+          color: bestColor,
+          isItalic: italic
+        };
+      }
+      function blockOf(el) {
+        return { text: txt(el), style: styleOf(el) };
+      }
+      // 格内课块：.kbcontent 优先；其次形态像课块的直接子元素；
+      // 否则整格一块。
+      function blocksOf(cell) {
+        var kb = cell.querySelectorAll('.kbcontent');
+        if (kb.length > 0) {
+          return Array.prototype.map.call(kb, blockOf)
+            .filter(function (b) { return b.text; });
+        }
+        var children = Array.prototype.filter.call(
+          cell.children || [], function (child) { return txt(child); });
+        if (children.length === 1) return [blockOf(children[0])];
+        if (children.length > 1 && children.every(function (child) {
+              var t = txt(child);
+              return /节|周/.test(t);
+            })) {
+          return children.map(blockOf);
+        }
+        var whole = txt(cell);
+        return whole ? [blockOf(cell)] : [];
+      }
+      function selectedOptionText(doc, key) {
+        var sel = doc.getElementById(key) ||
+          doc.querySelector('select[name="' + key + '"]');
+        if (!sel || sel.selectedIndex < 0) return null;
+        var opt = sel.options[sel.selectedIndex];
+        return opt ? flat(opt) : null;
+      }
+
       var gridCells = [];
       var listBlocks = [];
       var tables = [];
+      var scheduleItems = [];
+      var seenItems = {};
       var tableCount = 0, kbcontentCount = 0;
       var hasTable1 = false, hasKblist = false;
+      var yearText = null, semesterText = null;
 
       docs.forEach(function (doc) {
         try {
@@ -646,6 +1137,10 @@ final class PageCaptureSession: NSObject, ObservableObject,
           kbcontentCount += doc.querySelectorAll('.kbcontent').length;
           var allTables = doc.querySelectorAll('table');
           tableCount += allTables.length;
+          if (!yearText) yearText = selectedOptionText(doc, 'xnm');
+          if (!semesterText) {
+            semesterText = selectedOptionText(doc, 'xqm');
+          }
 
           // 列表视图 kblist_table tbody#xq_N
           var bodies = doc.querySelectorAll('#kblist_table tbody[id^="xq_"]');
@@ -655,41 +1150,40 @@ final class PageCaptureSession: NSObject, ObservableObject,
             var rows = tbody.querySelectorAll('tr');
             if (rows.length === 0) {
               var whole = txt(tbody);
-              if (whole) listBlocks.push({ weekday: weekday, text: whole });
+              if (whole) {
+                listBlocks.push({
+                  weekday: weekday, text: whole, style: styleOf(tbody)
+                });
+              }
             } else {
               rows.forEach(function (row) {
-                var text = txt(row);
-                if (text) listBlocks.push({ weekday: weekday, text: text });
+                var kb = row.querySelectorAll('.kbcontent');
+                if (kb.length > 1) {
+                  kb.forEach(function (el) {
+                    var text = txt(el);
+                    if (text) {
+                      listBlocks.push({
+                        weekday: weekday, text: text, style: styleOf(el)
+                      });
+                    }
+                  });
+                } else {
+                  var text = txt(row);
+                  if (text) {
+                    listBlocks.push({
+                      weekday: weekday, text: text, style: styleOf(row)
+                    });
+                  }
+                }
               });
             }
           });
 
-          // 网格视图：#table1 或含 kbcontent 的表
           allTables.forEach(function (table) {
             var isGrid = table.id === 'table1' ||
               table.querySelector('.kbcontent') !== null;
             if (isGrid) {
-              var rows = table.querySelectorAll('tr');
-              var headerCells = rows.length > 0
-                ? rows[0].querySelectorAll('td,th') : [];
-              rows.forEach(function (row, rowIndex) {
-                if (rowIndex === 0) return;
-                var cells = row.querySelectorAll('td,th');
-                var rowHeader = cells.length > 0 ? flat(cells[0]) : '';
-                cells.forEach(function (cell, colIndex) {
-                  if (colIndex === 0) return;
-                  var text = txt(cell);
-                  if (!text) return;
-                  gridCells.push({
-                    row: rowIndex,
-                    column: colIndex,
-                    rowHeader: rowHeader,
-                    columnHeader: colIndex < headerCells.length
-                      ? flat(headerCells[colIndex]) : '',
-                    text: text
-                  });
-                });
-              });
+              extractGrid(table);
             }
             // 通用表格（成绩/考试/空教室/门户日程）
             if (tables.length < 10) {
@@ -708,8 +1202,98 @@ final class PageCaptureSession: NSObject, ObservableObject,
               if (tableRows.length >= 2) tables.push(tableRows);
             }
           });
+
+          // 门户日程条目（SPA 列表非表格）：含节次形态的卡片/列表项。
+          // 接口字段未抓到、待真机校准，这里只带回文本供原生层解析。
+          var candidates = doc.querySelectorAll(
+            'li, [class*="schedule"], [class*="course"], ' +
+            '[class*="event"], [class*="calendar"], [class*="card"]');
+          for (var k = 0; k < candidates.length &&
+               scheduleItems.length < 100; k++) {
+            var itemText = txt(candidates[k]);
+            if (itemText.length < 4 || itemText.length > 240) continue;
+            if (!/第\s*\d+\s*[-~至]\s*\d+\s*节|节次/.test(itemText)) {
+              continue;
+            }
+            if (seenItems[itemText]) continue;
+            seenItems[itemText] = true;
+            scheduleItems.push(itemText);
+          }
         } catch (e) {}
       });
+
+      // 网格提取：展开 rowspan/colspan 得到有效列，
+      // 表头行按星期定位，行首取时间段+节次列文本。
+      function extractGrid(table) {
+        var rows = table.querySelectorAll('tr');
+        var occupied = {}; // "row,col" -> cell element
+        var placed = [];   // {row, col, cell}
+        rows.forEach(function (row, rowIndex) {
+          var col = 0;
+          var cells = row.cells ||
+            row.querySelectorAll('td,th');
+          Array.prototype.forEach.call(cells, function (cell) {
+            while (occupied[rowIndex + ',' + col]) col++;
+            var rowSpan = cell.rowSpan || 1;
+            var colSpan = cell.colSpan || 1;
+            for (var r = 0; r < rowSpan; r++) {
+              for (var c = 0; c < colSpan; c++) {
+                occupied[(rowIndex + r) + ',' + (col + c)] = cell;
+              }
+            }
+            placed.push({ row: rowIndex, col: col, cell: cell });
+            col += colSpan;
+          });
+        });
+        var headerRow = -1;
+        var headerByCol = {};
+        placed.forEach(function (item) {
+          if (headerRow >= 0) return;
+          if (/星期|周[一二三四五六日天]/.test(flat(item.cell))) {
+            headerRow = item.row;
+          }
+        });
+        if (headerRow >= 0) {
+          Object.keys(occupied).forEach(function (key) {
+            var parts = key.split(',');
+            if (+parts[0] === headerRow) {
+              headerByCol[parts[1]] = flat(occupied[key]);
+            }
+          });
+        }
+        var weekdayCols = Object.keys(headerByCol)
+          .map(Number)
+          .filter(function (col) {
+            return /星期|周[一二三四五六日天]/.test(headerByCol[col]);
+          })
+          .sort(function (a, b) { return a - b; });
+        var firstWeekdayCol = weekdayCols.length > 0
+          ? weekdayCols[0] : 1;
+        placed.forEach(function (item) {
+          if (item.row === headerRow) return;
+          if (weekdayCols.length > 0 &&
+              weekdayCols.indexOf(item.col) < 0) return;
+          if (weekdayCols.length === 0 && item.col < 1) return;
+          var text = txt(item.cell);
+          if (!text) return;
+          var leading = [];
+          for (var c = 0; c < firstWeekdayCol; c++) {
+            var leadCell = occupied[item.row + ',' + c];
+            var leadText = leadCell ? flat(leadCell) : '';
+            if (leadText && leading.indexOf(leadText) < 0) {
+              leading.push(leadText);
+            }
+          }
+          gridCells.push({
+            row: item.row,
+            column: item.col,
+            rowHeader: leading.join(' '),
+            columnHeader: headerByCol[item.col] || '',
+            text: text,
+            blocks: blocksOf(item.cell)
+          });
+        });
+      }
 
       return JSON.stringify({
         url: location.href,
@@ -719,11 +1303,14 @@ final class PageCaptureSession: NSObject, ObservableObject,
           hasTable1: hasTable1,
           hasKblistTable: hasKblist,
           kbcontentCount: kbcontentCount,
-          bodyTextLength: document.body ? txt(document.body).length : 0
+          bodyTextLength: document.body ? txt(document.body).length : 0,
+          hasTermSelects: !!(yearText || semesterText)
         },
         gridCells: gridCells.slice(0, 500),
         listBlocks: listBlocks.slice(0, 200),
-        tables: tables
+        tables: tables,
+        scheduleItems: scheduleItems,
+        termSelection: { yearText: yearText, semesterText: semesterText }
       });
     })();
     """#
