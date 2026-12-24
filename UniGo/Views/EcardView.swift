@@ -60,7 +60,7 @@ struct EcardView: View {
         }
         .alert("打开科港 ecard", isPresented: $showingManualOpenHint) {
             Button("复制链接并打开微信") {
-                EcardMiniProgram.openViaClipboard { _ in }
+                EcardMiniProgram.openCampusCode { _ in }
             }
             Button("取消", role: .cancel) {}
         } message: {

@@ -72,7 +72,7 @@ struct HomeView: View {
             .onAppear { snapshot = WidgetSharedStore.read() }
             .alert("打开校园码", isPresented: $showingManualOpenHint) {
                 Button("复制链接并打开微信") {
-                    EcardMiniProgram.openViaClipboard { _ in }
+                    EcardMiniProgram.openCampusCode { _ in }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
