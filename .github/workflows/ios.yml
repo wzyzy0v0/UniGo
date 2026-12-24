@@ -6,6 +6,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -106,3 +110,14 @@ jobs:
           path: build/UniGo-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/UniGo-unsigned.ipa build/UniGo.ipa
+          gh release create "$GITHUB_REF_NAME" build/UniGo.ipa \
+            --title "UniGo $GITHUB_REF_NAME" \
+            --notes-file .github/release-notes.md \
+          || gh release upload "$GITHUB_REF_NAME" build/UniGo.ipa --clobber

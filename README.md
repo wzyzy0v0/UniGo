@@ -50,7 +50,13 @@
 
 ## 下载安装
 
-暂无 Release。后续在 Releases 提供无签名 IPA，用 SideStore 自签安装与软件源更新。
+最新版在 [Releases](https://github.com/wzyzy0v0/UniGo/releases/latest) 下载 `UniGo.ipa`，用 SideStore 自签安装。
+
+也可以在 SideStore 里添加软件源，之后在软件源里更新：
+
+```
+https://raw.githubusercontent.com/wzyzy0v0/UniGo/main/source.json
+```
 
 - 需要 iOS 26 及以上。
 - 签名时保留小组件扩展与共享权限，小组件、灵动岛、控制中心开关才能正常工作。
