@@ -43,7 +43,7 @@ struct WaterToggleShortcutIntent: AppIntent {
         if service.isWaterRunning {
             let amount = try await service.stopWater()
             if let amount {
-                return .result(dialog: String(format: "已关水，本次用水 ¥%.2f", amount))
+                return .result(dialog: IntentDialog(String(format: "已关水，本次用水 ¥%.2f", amount)))
             }
             return .result(dialog: "已关水，金额待对账")
         }
