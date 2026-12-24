@@ -22,5 +22,7 @@ struct RootTabView: View {
                 ProfileView()
             }
         }
+        // Home Indicator 闲置自动隐藏，上滑手势时再出现。
+        .persistentSystemOverlays(.hidden)
     }
 }
