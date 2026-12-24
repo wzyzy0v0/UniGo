@@ -451,3 +451,288 @@ struct PendingSettlement: Codable, Equatable {
         return abs(startedAt.timeIntervalSince(other.startedAt)) < 1
     }
 }
+
+// MARK: - 充值 / 公告 / 浴室（字段未逐项实测，解码一律宽容）
+
+/// 数字/字符串/布尔混给的文本字段，统一读成字符串。
+struct FlexibleText: Decodable, Equatable {
+    let value: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { value = nil; return }
+        if let s = try? c.decode(String.self) { value = s; return }
+        if let i = try? c.decode(Int.self) { value = String(i); return }
+        if let d = try? c.decode(Double.self) {
+            value = d == d.rounded() && abs(d) < 1e15
+                ? String(Int(d))
+                : String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), d)
+            return
+        }
+        if let b = try? c.decode(Bool.self) { value = b ? "1" : "0"; return }
+        value = nil
+    }
+
+    init(_ v: String?) { value = v }
+
+    var text: String { value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    var doubleValue: Double? { value.flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil } }
+    var intValue: Int? { doubleValue.map { Int($0) } }
+}
+
+/// data 可能是数组、也可能是 `{list|records|rows|data: [...]}` 的列表容器。
+struct FlexibleList<T: Decodable>: Decodable {
+    let items: [T]
+
+    private enum CodingKeys: String, CodingKey {
+        case list, records, rows, data, items, packages, bathrooms, areas
+    }
+
+    init(from decoder: Decoder) throws {
+        if let array = try? decoder.singleValueContainer().decode([T].self) {
+            items = array
+            return
+        }
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        for key in [CodingKeys.list, .records, .rows, .data, .items,
+                    .packages, .bathrooms, .areas] {
+            if let array = try? values.decodeIfPresent([T].self, forKey: key) {
+                items = array
+                return
+            }
+        }
+        items = []
+    }
+}
+
+/// 充值套餐。`amount` / `givenMoney` 单位均为**元**（字符串），
+/// 与钱包余额的厘不是一套单位，严禁混用。
+struct RechargePackage: Decodable, Identifiable, Equatable {
+    var typeId: FlexibleText?
+    var amount: FlexibleText?
+    var givenMoney: FlexibleText?
+    var name: FlexibleText?
+    var title: FlexibleText?
+
+    var id: String {
+        let type = typeId?.text ?? ""
+        return type.isEmpty ? "amount-\(amount?.text ?? "")" : type
+    }
+    /// 套餐金额（元）。
+    var amountYuan: Double? { amount?.doubleValue }
+    /// 赠送金额（元），无赠送为 0。
+    var givenYuan: Double { givenMoney?.doubleValue ?? 0 }
+    /// 下单/签名用的规整金额字符串（元），非法为 nil。
+    var normalizedAmount: String? {
+        amount.flatMap { RechargePolicy.normalizeAmount($0.text) }
+    }
+    var displayName: String {
+        let raw = [name?.text, title?.text].compactMap { $0 }
+            .first { !$0.isEmpty } ?? ""
+        if !raw.isEmpty { return raw }
+        return amountYuan.map { "充值 \(MoneyFormat.withSymbol($0))" } ?? "充值套餐"
+    }
+}
+
+/// 支付方式响应。data 形状未实测：可能是对象、数组或纯字符串，宽容提取 payWay。
+struct PayModeData: Decodable {
+    let payWay: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case payWay, payWays, payMode, mode, type, value
+    }
+
+    init(from decoder: Decoder) throws {
+        if let text = try? decoder.singleValueContainer().decode(FlexibleText.self),
+           let value = text.value, !value.isEmpty {
+            payWay = value
+            return
+        }
+        if let array = try? decoder.singleValueContainer().decode([PayModeData].self) {
+            let ways = array.compactMap { $0.payWay }.filter { !$0.isEmpty }
+            payWay = ways.isEmpty ? nil : ways.joined(separator: ",")
+            return
+        }
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        var found: String?
+        for key in [CodingKeys.payWay, .payWays, .payMode, .mode, .type, .value] {
+            if let field = try? values.decodeIfPresent(FlexibleText.self, forKey: key),
+               !field.text.isEmpty {
+                found = field.text
+                break
+            }
+        }
+        payWay = found
+    }
+}
+
+/// 支付宝下单响应。orderInfo 是已签名订单串，只在内存流转，不落盘、不进日志。
+struct AlipayOrderData: Decodable {
+    let orderInfo: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case orderInfo, orderString, payInfo, alipayOrderInfo, data
+    }
+
+    init(from decoder: Decoder) throws {
+        if let text = try? decoder.singleValueContainer().decode(String.self),
+           !text.isEmpty {
+            orderInfo = text
+            return
+        }
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        var found: String?
+        for key in [CodingKeys.orderInfo, .orderString, .payInfo,
+                    .alipayOrderInfo, .data] {
+            if let field = try? values.decodeIfPresent(String.self, forKey: key),
+               !field.isEmpty {
+                found = field
+                break
+            }
+        }
+        orderInfo = found
+    }
+}
+
+/// 公告消息（/project/push/list，字段名未实测，多候选宽容读取）。
+struct QuzhiPushMessage: Decodable, Identifiable, Equatable {
+    var pushId: FlexibleText?
+    var idField: FlexibleText?
+    var title: FlexibleText?
+    var pushTitle: FlexibleText?
+    var msgTitle: FlexibleText?
+    var content: FlexibleText?
+    var pushContent: FlexibleText?
+    var msgContent: FlexibleText?
+    var body: FlexibleText?
+    var createTime: FlexibleText?
+    var pushTime: FlexibleText?
+    var sendTime: FlexibleText?
+    var time: FlexibleText?
+
+    private enum CodingKeys: String, CodingKey {
+        case pushId, title, pushTitle, msgTitle, content, pushContent,
+             msgContent, body, createTime, pushTime, sendTime, time
+        case idField = "id"
+    }
+
+    var id: String {
+        let raw = [pushId?.text, idField?.text].compactMap { $0 }
+            .first { !$0.isEmpty } ?? ""
+        return raw.isEmpty ? "\(timeText)-\(titleText)" : raw
+    }
+    var titleText: String {
+        let raw = [title?.text, pushTitle?.text, msgTitle?.text]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        return raw.isEmpty ? "公告" : raw
+    }
+    var contentText: String {
+        [content?.text, pushContent?.text, msgContent?.text, body?.text]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+    var timeText: String {
+        let raw = [createTime?.text, pushTime?.text, sendTime?.text, time?.text]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        return raw.replacingOccurrences(of: "T", with: " ")
+    }
+}
+
+/// 公共浴室/区域一项（/device/bath/list/area，字段未实测，宽容解码）。
+/// 一项可能是区域（含嵌套浴室列表），也可能直接是浴室。
+struct QuzhiBathroom: Decodable, Identifiable, Equatable {
+    var areaId: FlexibleText?
+    var areaName: FlexibleText?
+    var bathroomId: FlexibleText?
+    var idField: FlexibleText?
+    var bathroomName: FlexibleText?
+    var name: FlexibleText?
+    var freeCount: FlexibleText?
+    var idleCount: FlexibleText?
+    var availableCount: FlexibleText?
+    var totalCount: FlexibleText?
+    var deviceCount: FlexibleText?
+    var queueCount: FlexibleText?
+    var waitCount: FlexibleText?
+    var rank: FlexibleText?
+    var myRank: FlexibleText?
+    var children: [QuzhiBathroom]?
+
+    private enum CodingKeys: String, CodingKey {
+        case areaId, areaName, bathroomId, bathroomName, name,
+             freeCount, idleCount, availableCount, totalCount, deviceCount,
+             queueCount, waitCount, rank, myRank
+        case idField = "id"
+        case bathroomList, bathrooms, list, devices
+    }
+
+    init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        areaId = try? v.decodeIfPresent(FlexibleText.self, forKey: .areaId) ?? nil
+        areaName = try? v.decodeIfPresent(FlexibleText.self, forKey: .areaName) ?? nil
+        bathroomId = try? v.decodeIfPresent(FlexibleText.self, forKey: .bathroomId) ?? nil
+        idField = try? v.decodeIfPresent(FlexibleText.self, forKey: .idField) ?? nil
+        bathroomName = try? v.decodeIfPresent(FlexibleText.self, forKey: .bathroomName) ?? nil
+        name = try? v.decodeIfPresent(FlexibleText.self, forKey: .name) ?? nil
+        freeCount = try? v.decodeIfPresent(FlexibleText.self, forKey: .freeCount) ?? nil
+        idleCount = try? v.decodeIfPresent(FlexibleText.self, forKey: .idleCount) ?? nil
+        availableCount = try? v.decodeIfPresent(FlexibleText.self, forKey: .availableCount) ?? nil
+        totalCount = try? v.decodeIfPresent(FlexibleText.self, forKey: .totalCount) ?? nil
+        deviceCount = try? v.decodeIfPresent(FlexibleText.self, forKey: .deviceCount) ?? nil
+        queueCount = try? v.decodeIfPresent(FlexibleText.self, forKey: .queueCount) ?? nil
+        waitCount = try? v.decodeIfPresent(FlexibleText.self, forKey: .waitCount) ?? nil
+        rank = try? v.decodeIfPresent(FlexibleText.self, forKey: .rank) ?? nil
+        myRank = try? v.decodeIfPresent(FlexibleText.self, forKey: .myRank) ?? nil
+        children = nil
+        for key in [CodingKeys.bathroomList, .bathrooms, .list, .devices] {
+            if let nested = try? v.decodeIfPresent([QuzhiBathroom].self, forKey: key),
+               !nested.isEmpty {
+                children = nested
+                break
+            }
+        }
+    }
+
+    /// 浴室 ID（查排队用）；纯区域项为 nil。
+    var resolvedBathroomId: String? {
+        let raw = bathroomId?.text ?? ""
+        return raw.isEmpty ? nil : raw
+    }
+    var resolvedAreaId: String? {
+        let raw = areaId?.text ?? ""
+        return raw.isEmpty ? nil : raw
+    }
+    var id: String {
+        resolvedBathroomId ?? resolvedAreaId ?? idField?.text ?? displayName
+    }
+    var displayName: String {
+        let raw = [bathroomName?.text, name?.text, areaName?.text]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        return raw.isEmpty ? "公共浴室" : raw
+    }
+    var free: Int? {
+        freeCount?.intValue ?? idleCount?.intValue ?? availableCount?.intValue
+    }
+    var total: Int? { totalCount?.intValue ?? deviceCount?.intValue }
+    var queue: Int? { queueCount?.intValue ?? waitCount?.intValue ?? rank?.intValue }
+    var myRankValue: Int? { myRank?.intValue }
+}
+
+/// 浴室排队/空闲（/device/reservation/bath/rank，字段未实测，宽容解码）。
+struct BathRankData: Decodable {
+    var freeCount: FlexibleText?
+    var idleCount: FlexibleText?
+    var availableCount: FlexibleText?
+    var totalCount: FlexibleText?
+    var deviceCount: FlexibleText?
+    var queueCount: FlexibleText?
+    var waitCount: FlexibleText?
+    var rank: FlexibleText?
+    var myRank: FlexibleText?
+
+    var free: Int? {
+        freeCount?.intValue ?? idleCount?.intValue ?? availableCount?.intValue
+    }
+    var total: Int? { totalCount?.intValue ?? deviceCount?.intValue }
+    var queue: Int? { queueCount?.intValue ?? waitCount?.intValue ?? rank?.intValue }
+    var myRankValue: Int? { myRank?.intValue ?? rank?.intValue }
+}

@@ -42,7 +42,8 @@ final class QuzhiService: ObservableObject {
     /// BLE 扫描器（附近设备列表供 UI 观察）。
     let scanner = BleScanner()
     private let ble = BleSession()
-    private let api = QuzhiApiClient()
+    /// internal：QuzhiService+Features 扩展共用同一客户端。
+    let api = QuzhiApiClient()
     private let sessionBox = SessionBox()
     private var timer: Timer?
     private var scannerCancellable: AnyCancellable?
@@ -230,6 +231,7 @@ final class QuzhiService: ObservableObject {
             let resp = try api.decode(WalletData.self, from: data, path: "walletMoney")
             if let yuan = resp.data?.yuan {
                 balanceYuan = yuan
+                checkLowBalance(balanceYuan: yuan)
                 return yuan
             }
             throw QuzhiError.transport("余额数据暂不可用")
@@ -242,6 +244,7 @@ final class QuzhiService: ObservableObject {
                 throw QuzhiError.transport("余额数据暂不可用")
             }
             balanceYuan = yuan
+            checkLowBalance(balanceYuan: yuan)
             return yuan
         }
     }

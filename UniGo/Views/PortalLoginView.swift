@@ -58,7 +58,7 @@ struct PortalLoginView: View {
                         Text(hint)
                             .foregroundStyle(.orange)
                     }
-                    Text("在江苏科技大学 WebVPN 官方页面登录，UniGo 不接触你的密码")
+                    Text("在江苏科技大学 WebVPN 官方页面登录，UniGo 不接触你的密码。登录后打开一次教务系统，课表页的「导入课表」可直接抓取课表。")
                         .foregroundStyle(.secondary)
                 }
                 .font(.footnote)

@@ -51,6 +51,19 @@ struct UniGoWidgetView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            if let count = entry.snapshot.todayCourseCount, count > 0 {
+                Label("今日 \(count) 节课", systemImage: "calendar.day.timeline.left")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let examName = entry.snapshot.nextExamName,
+               let examDate = entry.snapshot.nextExamDate, examDate > entry.date {
+                let days = Int(ceil(examDate.timeIntervalSince(entry.date) / 86400))
+                Label("\(examName) · \(days) 天后考试", systemImage: "pencil.and.list.clipboard")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+            }
             if entry.snapshot.waterRunning {
                 Label("热水使用中", systemImage: "drop.fill")
                     .font(.caption)

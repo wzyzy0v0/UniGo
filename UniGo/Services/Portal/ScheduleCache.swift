@@ -99,6 +99,11 @@ enum NextCourseFinder {
             snapshot.nextCourseName = nil
             snapshot.nextCourseTime = nil
         }
+        let todayWeekday = AcademicCalendar.weekday()
+        let currentWeek = AcademicCalendar.weekNumber()
+        snapshot.todayCourseCount = courses.filter {
+            $0.weekday == todayWeekday && $0.isActive(inWeek: currentWeek)
+        }.count
         snapshot.updatedAt = Date()
         WidgetSharedStore.write(snapshot)
     }

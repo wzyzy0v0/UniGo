@@ -147,6 +147,7 @@ private struct WaterHomeView: View {
     var body: some View {
         List {
             balanceSection
+            featuresSection
             if let order = service.activeOrder {
                 runningSection(order)
             }
@@ -218,6 +219,49 @@ private struct WaterHomeView: View {
             }
             if let status = service.statusMessage {
                 Text(status).font(.footnote).foregroundStyle(.secondary)
+            }
+            Picker(selection: lowBalanceThresholdBinding) {
+                Text("低于 ¥2 提醒").tag(2.0)
+                Text("低于 ¥5 提醒").tag(5.0)
+                Text("低于 ¥10 提醒").tag(10.0)
+                Text("低于 ¥20 提醒").tag(20.0)
+            } label: {
+                Label("低余额提醒", systemImage: "bell.badge")
+            }
+            .pickerStyle(.menu)
+        } footer: {
+            Text("余额低于阈值时发本地通知，同一天只提醒一次，余额回升后重置。通知开关在「我的」页。")
+        }
+    }
+
+    private var lowBalanceThresholdBinding: Binding<Double> {
+        Binding(get: { service.lowBalanceThresholdYuan },
+                set: { service.setLowBalanceThreshold($0) })
+    }
+
+    // MARK: 功能入口
+
+    private var featuresSection: some View {
+        Section("趣智服务") {
+            NavigationLink {
+                QuzhiRechargeView()
+            } label: {
+                Label("钱包充值", systemImage: "plus.circle")
+            }
+            NavigationLink {
+                QuzhiBillsView()
+            } label: {
+                Label("月账单与消费统计", systemImage: "chart.bar")
+            }
+            NavigationLink {
+                QuzhiBathView()
+            } label: {
+                Label("公共浴室排队", systemImage: "shower")
+            }
+            NavigationLink {
+                QuzhiPushView()
+            } label: {
+                Label("公告消息", systemImage: "megaphone")
             }
         }
     }
@@ -430,6 +474,11 @@ private struct WaterHomeView: View {
                     Text("-\(MoneyFormat.withSymbol(bill.amountYuan))")
                         .monospacedDigit()
                 }
+            }
+            NavigationLink {
+                QuzhiBillsView()
+            } label: {
+                Label("按月查看与统计", systemImage: "calendar")
             }
             Button {
                 Task {

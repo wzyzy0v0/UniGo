@@ -31,6 +31,9 @@ enum QuzhiPureRegression {
         settlement()
         redactor()
         policy()
+        recharge()
+        billStats()
+        lowBalance()
         print("QuzhiPureRegression: \(total - failures)/\(total) passed")
         if failures > 0 { exit(1) }
     }
@@ -275,5 +278,103 @@ enum QuzhiPureRegression {
         let encoded = String(data: FormEncoding.encode(["b": "x y", "a": "1&2"]),
                              encoding: .utf8)
         check(encoded == "a=1%262&b=x+y", "form 编码：排序、空格+、&百分号")
+    }
+
+    // MARK: 充值签名 / 金额规整（套餐元、钱包厘不混用）
+
+    static func recharge() {
+        // 金额规整：去多余小数与前导零
+        check(RechargePolicy.normalizeAmount("10.00") == "10", "10.00 规整为 10")
+        check(RechargePolicy.normalizeAmount("10.50") == "10.5", "10.50 规整为 10.5")
+        check(RechargePolicy.normalizeAmount("0.10") == "0.1", "0.10 规整为 0.1")
+        check(RechargePolicy.normalizeAmount("007") == "7", "前导零去掉")
+        check(RechargePolicy.normalizeAmount(" 20 ") == "20", "首尾空格去掉")
+        check(RechargePolicy.normalizeAmount("0.01") == "0.01", "下限 0.01 合法")
+        check(RechargePolicy.normalizeAmount("10000") == "10000", "上限 10000 合法")
+        check(RechargePolicy.normalizeAmount("0") == nil, "0 不合法")
+        check(RechargePolicy.normalizeAmount("0.001") == nil, "三位小数不合法")
+        check(RechargePolicy.normalizeAmount("10000.01") == nil, "超上限不合法")
+        check(RechargePolicy.normalizeAmount("-5") == nil, "负数不合法")
+        check(RechargePolicy.normalizeAmount("abc") == nil, "非数字不合法")
+        check(RechargePolicy.normalizeAmount("1.2.3") == nil, "双小数点不合法")
+        check(RechargePolicy.normalizeAmount("") == nil, "空金额不合法")
+        check(RechargePolicy.normalizeAmount(yuan: 10.0) == "10", "Double 10 元规整")
+        check(RechargePolicy.normalizeAmount(yuan: 10.5) == "10.5", "Double 10.5 元规整")
+
+        // 签名向量（文档 8.3：四字段字典序 key+value + sign-kailu=，MD5 小写）
+        // raw = loginCodeabc123payWay2rechargeMoney10telPhone13812345678sign-kailu=
+        check(RechargeSign.signature(loginCode: "abc123", payWay: "2",
+                                     rechargeMoney: "10", telPhone: "13812345678")
+              == "8e54b7021fea9645ecb268e3669bd241", "充值签名向量 1")
+        check(RechargeSign.signature(loginCode: String(repeating: "a", count: 32),
+                                     payWay: "2", rechargeMoney: "10.5",
+                                     telPhone: "13812345678")
+              == "a1859c7ac3d30d2790c71db995e5e098", "充值签名向量 2（小数金额）")
+
+        // payWay 含 "2" 才允许支付宝
+        check(RechargePolicy.payWayAllowsAlipay("2"), "payWay=2 允许支付宝")
+        check(RechargePolicy.payWayAllowsAlipay("1,2"), "payWay=1,2 允许支付宝")
+        check(!RechargePolicy.payWayAllowsAlipay("1"), "payWay=1 不允许")
+        check(!RechargePolicy.payWayAllowsAlipay("1,3"), "payWay=1,3 不允许")
+        check(!RechargePolicy.payWayAllowsAlipay(nil), "payWay 缺失不允许")
+        check(!RechargePolicy.payWayAllowsAlipay(""), "payWay 空不允许")
+
+        // orderInfo 须含 sign= 且非 http 开头
+        check(RechargePolicy.isAlipayOrderInfo("app_id=1&sign=abc&sign_type=RSA2"),
+              "App Pay 单通过")
+        check(!RechargePolicy.isAlipayOrderInfo("https://openapi.alipay.com/gateway.do?sign=abc"),
+              "网页支付链接拒绝")
+        check(!RechargePolicy.isAlipayOrderInfo("app_id=1&total_amount=10"),
+              "无 sign= 拒绝")
+        check(!RechargePolicy.isAlipayOrderInfo(nil), "orderInfo 缺失拒绝")
+        check(!RechargePolicy.isAlipayOrderInfo("  "), "orderInfo 空白拒绝")
+
+        // 拉起 URL：orderInfo 整体编码一次，& 与 = 不裸露
+        let url = RechargePolicy.alipayURLString(orderInfo: "a=1&sign=x y")
+        check(url.hasPrefix("alipays://platformapi/startapp?appId=20000067&orderSuffix="),
+              "支付宝 scheme 前缀")
+        check(url.contains("a%3D1%26sign%3Dx%20y"), "orderInfo 百分号编码")
+    }
+
+    // MARK: 月账单汇总（单位：元）
+
+    static func billStats() {
+        let summary = BillStats.summarize(amountsYuan: [2.94, 1.06, 6.0])
+        check(abs(summary.totalYuan - 10.0) < 0.0001, "月账单总消费求和（元）")
+        check(summary.count == 3, "月账单笔数")
+        check(abs(summary.averageYuan - 10.0 / 3.0) < 0.0001, "单笔平均")
+        check(summary.maxYuan == 6.0, "单笔最高")
+        check(BillStats.summarize(amountsYuan: []) == .empty, "空账单汇总为零")
+        check(BillStats.summarize(amountsYuan: [0, -1]).count == 0,
+              "零/负金额不进汇总")
+
+        check(BillStats.shiftedMonth("2026-12", by: 1) == "2027-01", "月份跨年进位")
+        check(BillStats.shiftedMonth("2026-01", by: -1) == "2025-12", "月份跨年回退")
+        check(BillStats.shiftedMonth("2026-06", by: 0) == "2026-06", "月份不变")
+        check(BillStats.shiftedMonth("2026-13", by: 1) == nil, "非法月份拒绝")
+        check(BillStats.shiftedMonth("bad", by: 1) == nil, "非法格式拒绝")
+    }
+
+    // MARK: 低余额提醒判定
+
+    static func lowBalance() {
+        check(LowBalancePolicy.decide(balanceYuan: 3, thresholdYuan: 5,
+                                      lastNotifiedDay: nil, today: "2026-12-24")
+              == .notify, "低于阈值未提醒过 → 提醒")
+        check(LowBalancePolicy.decide(balanceYuan: 3, thresholdYuan: 5,
+                                      lastNotifiedDay: "2026-12-24", today: "2026-12-24")
+              == .none, "同一天已提醒 → 不刷屏")
+        check(LowBalancePolicy.decide(balanceYuan: 3, thresholdYuan: 5,
+                                      lastNotifiedDay: "2026-12-23", today: "2026-12-24")
+              == .notify, "次日仍低 → 再提醒")
+        check(LowBalancePolicy.decide(balanceYuan: 20, thresholdYuan: 5,
+                                      lastNotifiedDay: "2026-12-24", today: "2026-12-24")
+              == .reset, "余额回升 → 重置记录")
+        check(LowBalancePolicy.decide(balanceYuan: 20, thresholdYuan: 5,
+                                      lastNotifiedDay: nil, today: "2026-12-24")
+              == .none, "余额正常且无记录 → 无动作")
+        check(LowBalancePolicy.decide(balanceYuan: 5, thresholdYuan: 5,
+                                      lastNotifiedDay: nil, today: "2026-12-24")
+              == .none, "等于阈值不算低余额")
     }
 }

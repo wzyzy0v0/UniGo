@@ -6,6 +6,11 @@ struct WidgetSnapshot: Codable {
     /// 下一节课名称（无课或未登录时为空）
     var nextCourseName: String?
     var nextCourseTime: String?
+    /// 今日课程门数（WakeUp 式今日概览；可选字段兼容旧快照）
+    var todayCourseCount: Int? = nil
+    /// 最近一场考试名称与开考时间（考试倒计时；可选字段兼容旧快照）
+    var nextExamName: String? = nil
+    var nextExamDate: Date? = nil
     /// 热水是否使用中
     var waterRunning: Bool
     /// 校园卡余额（元，展示用）

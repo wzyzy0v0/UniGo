@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 /// 课表：官方 CAS 页登录后原生同步教务课表，本地缓存离线可看。
 /// 内容层用标准材质与语义色，课程块用系统色区分，不做满屏玻璃。
@@ -8,6 +10,15 @@ struct ScheduleView: View {
     @State private var showLogin = false
     @State private var showSettings = false
     @State private var selectedCourse: Course?
+    @State private var showScheduleImport = false
+    @State private var showPortalImport = false
+    @State private var showTextImport = false
+    @State private var showFileImporter = false
+    @State private var fileImportCourses: [Course] = []
+    @State private var showManualAdd = false
+    @State private var editingManual: Course?
+    @State private var exportFileURL: URL?
+    @State private var copiedDiagnostic = false
 
     private enum Mode: String, CaseIterable {
         case today = "今日"
@@ -25,6 +36,8 @@ struct ScheduleView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
                 .padding(.vertical, 8)
+
+                academicEntryRow
 
                 if mode == .week {
                     weekBar
@@ -44,6 +57,39 @@ struct ScheduleView: View {
                         Image(systemName: "gearshape")
                     }
                     .accessibilityLabel("课表设置")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("从教务导入课表", systemImage: "safari") {
+                            showScheduleImport = true
+                        }
+                        Button("从门户首页导入今日课程", systemImage: "house") {
+                            showPortalImport = true
+                        }
+                        Button("粘贴导入（JSON/ICS）", systemImage: "doc.on.clipboard") {
+                            showTextImport = true
+                        }
+                        Button("文件导入（ICS/JSON）", systemImage: "folder") {
+                            showFileImporter = true
+                        }
+                        Divider()
+                        Button("手动添加课程", systemImage: "plus.circle") {
+                            showManualAdd = true
+                        }
+                        if let exportFileURL {
+                            ShareLink(item: exportFileURL) {
+                                Label("导出 ICS 分享", systemImage: "calendar.badge.plus")
+                            }
+                        }
+                        ShareLink(item: ScheduleExport.plainText(
+                            courses: viewModel.allCourses, term: viewModel.term
+                        )) {
+                            Label("文本分享课表", systemImage: "square.and.arrow.up")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("导入与导出")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if viewModel.isLoading {
@@ -79,11 +125,142 @@ struct ScheduleView: View {
                 }
             }
             .sheet(item: $selectedCourse) { course in
-                CourseDetailView(course: course)
-                    .presentationDetents([.medium])
+                CourseDetailView(
+                    course: course,
+                    onEdit: course.isManual == true ? {
+                        selectedCourse = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                            editingManual = course
+                        }
+                    } : nil,
+                    onDelete: course.isManual == true ? {
+                        viewModel.deleteManualCourse(id: course.id)
+                        selectedCourse = nil
+                    } : nil
+                )
+                .presentationDetents([.medium])
             }
-            .task { await viewModel.loadIfNeeded() }
+            .sheet(isPresented: $showScheduleImport) {
+                AcademicImportView(
+                    kind: .schedule, term: viewModel.term,
+                    existingCourses: viewModel.allCourses,
+                    onSaveCourses: { courses, term, mode in
+                        viewModel.importCourses(courses, term: term, mode: mode)
+                    }
+                )
+            }
+            .sheet(isPresented: $showPortalImport) {
+                AcademicImportView(
+                    kind: .portalToday, term: viewModel.term,
+                    existingCourses: viewModel.allCourses,
+                    onSaveCourses: { courses, term, mode in
+                        viewModel.importCourses(courses, term: term, mode: mode)
+                    }
+                )
+            }
+            .sheet(isPresented: $showTextImport) {
+                AcademicTextImportView(
+                    term: viewModel.term,
+                    semesterStart: viewModel.semesterStart
+                ) { courses, term, mode in
+                    viewModel.importCourses(courses, term: term, mode: mode)
+                }
+            }
+            .sheet(isPresented: $showManualAdd) {
+                ManualCourseEditView(editing: nil) { course in
+                    viewModel.addManualCourse(course)
+                }
+            }
+            .sheet(item: $editingManual) { course in
+                ManualCourseEditView(editing: course) { updated in
+                    viewModel.updateManualCourse(updated)
+                }
+            }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [UTType(filenameExtension: "ics") ?? .data, .json, .plainText]
+            ) { result in
+                handleFileImport(result)
+            }
+            .confirmationDialog(
+                "文件导入预览：\(fileImportCourses.count) 个课程时段",
+                isPresented: fileImportBinding,
+                titleVisibility: .visible
+            ) {
+                Button("合并保存到课表") {
+                    viewModel.importCourses(
+                        fileImportCourses, term: viewModel.term, mode: .merge
+                    )
+                    fileImportCourses = []
+                }
+                Button("取消", role: .cancel) { fileImportCourses = [] }
+            } message: {
+                Text(fileImportCourses.prefix(8).map(\.name).joined(separator: "、"))
+            }
+            .task {
+                await viewModel.loadIfNeeded()
+                updateExportFile()
+            }
+            .onChange(of: viewModel.allCourses) { _, _ in updateExportFile() }
         }
+    }
+
+    // MARK: - 教务入口
+
+    private var academicEntryRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                NavigationLink {
+                    GradesView()
+                } label: {
+                    Label("成绩与绩点", systemImage: "chart.bar")
+                }
+                NavigationLink {
+                    ExamsView()
+                } label: {
+                    Label("考试安排", systemImage: "pencil.and.list.clipboard")
+                }
+                NavigationLink {
+                    EmptyRoomsView()
+                } label: {
+                    Label("空教室", systemImage: "door.left.hand.open")
+                }
+                Button {
+                    showScheduleImport = true
+                } label: {
+                    Label("导入课表", systemImage: "square.and.arrow.down")
+                }
+            }
+            .font(.subheadline)
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private var fileImportBinding: Binding<Bool> {
+        Binding(
+            get: { !fileImportCourses.isEmpty },
+            set: { if !$0 { fileImportCourses = [] } }
+        )
+    }
+
+    private func handleFileImport(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        fileImportCourses = ScheduleFileImport.parse(
+            text: text, semesterStart: viewModel.semesterStart
+        )
+    }
+
+    private func updateExportFile() {
+        exportFileURL = viewModel.allCourses.isEmpty ? nil : ScheduleExport.icsFileURL(
+            courses: viewModel.allCourses,
+            term: viewModel.term,
+            semesterStart: viewModel.semesterStart
+        )
     }
 
     // MARK: - 周次条
@@ -98,14 +275,30 @@ struct ScheduleView: View {
             .disabled(viewModel.selectedWeek <= 1)
             .accessibilityLabel("上一周")
 
-            VStack(spacing: 1) {
-                Text("第 \(viewModel.selectedWeek) 周")
-                    .font(.subheadline.weight(.semibold))
-                Text(weekRangeLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            Menu {
+                ForEach(1...AcademicCalendar.maxWeek, id: \.self) { week in
+                    Button {
+                        viewModel.selectedWeek = week
+                    } label: {
+                        if week == viewModel.currentWeek {
+                            Label("第 \(week) 周（本周）", systemImage: "checkmark")
+                        } else {
+                            Text("第 \(week) 周")
+                        }
+                    }
+                }
+            } label: {
+                VStack(spacing: 1) {
+                    Text("第 \(viewModel.selectedWeek) 周")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(weekRangeLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minWidth: 110)
             }
-            .frame(minWidth: 110)
+            .accessibilityLabel("选择周次")
 
             Button {
                 viewModel.selectedWeek = min(
@@ -156,6 +349,13 @@ struct ScheduleView: View {
                 Text(message)
                     .font(.footnote)
                 Spacer()
+                if let diagnostic = viewModel.diagnosticText {
+                    Button(copiedDiagnostic ? "已复制" : "复制诊断") {
+                        UIPasteboard.general.string = diagnostic
+                        copiedDiagnostic = true
+                    }
+                    .font(.footnote)
+                }
                 if viewModel.sessionExpired || !viewModel.isLoggedIn {
                     Button("重新登录") { showLogin = true }
                         .font(.footnote.weight(.semibold))
@@ -167,7 +367,7 @@ struct ScheduleView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
             .background(Color(.secondarySystemBackground))
-        } else if !viewModel.isLoggedIn && !viewModel.courses.isEmpty {
+        } else if !viewModel.isLoggedIn && !viewModel.allCourses.isEmpty {
             HStack(spacing: 8) {
                 Image(systemName: "wifi.slash")
                     .foregroundStyle(.secondary)
@@ -188,7 +388,7 @@ struct ScheduleView: View {
 
     @ViewBuilder
     private var content: some View {
-        if viewModel.courses.isEmpty {
+        if viewModel.allCourses.isEmpty {
             emptyState
         } else if mode == .today {
             todayList
@@ -213,8 +413,9 @@ struct ScheduleView: View {
             } description: {
                 Text("登录学校 WebVPN 后同步课表")
             } actions: {
-                Button("登录 WebVPN") { showLogin = true }
+                Button("导入课表") { showScheduleImport = true }
                     .buttonStyle(.borderedProminent)
+                Button("登录 WebVPN") { showLogin = true }
             }
         } else {
             ContentUnavailableView {
@@ -252,6 +453,17 @@ struct ScheduleView: View {
                 }
             }
 
+            if let holiday = HolidayCalendar.holidayName(on: Date()) {
+                Section {
+                    Label(
+                        "今天是\(holiday)假期（放假安排待核对，调休补课以学校通知为准）",
+                        systemImage: "flag"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }
+
             Section("今日课程 · 第 \(viewModel.currentWeek) 周") {
                 if viewModel.todayCourses.isEmpty {
                     Text("今天没有课")
@@ -266,9 +478,22 @@ struct ScheduleView: View {
                                     .fill(courseColor(course))
                                     .frame(width: 4)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(course.name)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(.primary)
+                                    HStack(spacing: 6) {
+                                        Text(course.name)
+                                            .font(.body.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        if course.isManual == true {
+                                            Text("手动")
+                                                .font(.caption2)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(
+                                                    Color(.tertiarySystemFill),
+                                                    in: Capsule()
+                                                )
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
                                     Text(courseSubtitle(course))
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
@@ -325,6 +550,23 @@ struct ScheduleView: View {
             }
         }
         .refreshable { await viewModel.refresh() }
+        .gesture(
+            DragGesture(minimumDistance: 60)
+                .onEnded { value in
+                    // 左右滑切换周次（WakeUp 式），纵向滚动不受影响。
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5
+                    else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if value.translation.width < 0 {
+                            viewModel.selectedWeek = min(
+                                AcademicCalendar.maxWeek, viewModel.selectedWeek + 1
+                            )
+                        } else {
+                            viewModel.selectedWeek = max(1, viewModel.selectedWeek - 1)
+                        }
+                    }
+                }
+        )
     }
 
     /// 课程块系统色：按课程名稳定取色，同一门课颜色一致。
@@ -348,7 +590,7 @@ private struct WeekGridView: View {
 
     @ScaledMetric(relativeTo: .body) private var periodHeight: CGFloat = 56
     private let gutterWidth: CGFloat = 28
-    private let headerHeight: CGFloat = 40
+    private let headerHeight: CGFloat = 54
     private let weekdayNames = ["一", "二", "三", "四", "五", "六", "日"]
 
     private var maxPeriod: Int {
@@ -398,6 +640,12 @@ private struct WeekGridView: View {
                 Text("\(Calendar.current.component(.day, from: date))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                if let holiday = HolidayCalendar.holidayName(on: date) {
+                    Text(holiday)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                }
             }
             .frame(width: columnWidth, height: headerHeight)
             .offset(x: gutterWidth + CGFloat(weekday - 1) * columnWidth)
@@ -444,6 +692,11 @@ private struct WeekGridView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
+                    }
+                    if course.isManual == true {
+                        Text("手动")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -506,6 +759,8 @@ private struct WeekGridView: View {
 
 private struct CourseDetailView: View {
     var course: Course
+    var onEdit: (() -> Void)?
+    var onDelete: (() -> Void)?
 
     var body: some View {
         NavigationStack {
@@ -531,6 +786,19 @@ private struct CourseDetailView: View {
                     if let courseCode = course.courseCode {
                         LabeledContent("课程代码", value: courseCode)
                     }
+                    if course.isManual == true {
+                        LabeledContent("来源", value: "手动添加")
+                    }
+                }
+                if onEdit != nil || onDelete != nil {
+                    Section {
+                        if let onEdit {
+                            Button("编辑课程", action: onEdit)
+                        }
+                        if let onDelete {
+                            Button("删除课程", role: .destructive, action: onDelete)
+                        }
+                    }
                 }
             }
             .navigationTitle("课程详情")
@@ -551,6 +819,15 @@ private struct ScheduleSettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var jwglBaseText: String = PortalConfig.jwglBaseOverride ?? ""
+
+    private var reminderBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.remindersEnabled },
+            set: { enabled in
+                Task { await viewModel.setRemindersEnabled(enabled) }
+            }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -583,6 +860,21 @@ private struct ScheduleSettingsView: View {
                     Text("教务系统")
                 } footer: {
                     Text("留空时优先经 WebVPN 访问教务，并从门户首页自动发现地址；填写后改走该地址直连，如 http://jwxt.just.edu.cn/jwglxt。")
+                }
+
+                Section {
+                    Toggle("上课提醒", isOn: reminderBinding)
+                    if viewModel.remindersEnabled {
+                        Stepper(
+                            "提前 \(viewModel.reminderMinutes) 分钟",
+                            value: $viewModel.reminderMinutes,
+                            in: 5...60, step: 5
+                        )
+                    }
+                } header: {
+                    Text("提醒")
+                } footer: {
+                    Text("总开关默认关闭，开启时才请求通知权限。包含课前提醒、每日 07:00 今日课程摘要、考试前一天与当天双提醒；时刻按参考作息表推导（待实测）。")
                 }
 
                 Section("WebVPN / 门户账号") {

@@ -7,12 +7,18 @@ import Foundation
 /// 验证码；App 只复用登录后的会话 Cookie 原生查询课表，
 /// 不接触、不保存门户密码。会话过期重新弹官方页。
 ///
-/// 本轮范围：只做课表。成绩 / 考试 / 空教室 / 图书馆第二版。
+/// 导入路线（WakeUp 式，真实页面数据优先）：
+/// 1. 页面抓取：导入容器里用户登录并打开教务课表页，
+///    注入脚本读 DOM / 拦截接口响应，预览确认后写缓存
+///    （见 AcademicImportView / SchedulePageCapture）；
+/// 2. 门户首页日程：my.just.edu.cn 首页当天/本周课程，
+///    轻量兜底与今日课程数据源，合并去重不覆盖完整课表；
+/// 3. 本文件的原生接口路线：正方接口路径为公开逆向的常见值
+///    假设（课表 xskbcx_cxXsgrkb.html?gnmkdm=N2151 优先、
+///    旧假设 xskbcx_cxXsKb.html 并列兜底），未经真机校准。
 ///
-/// 待实测：教务接口未经真机验证。下方按正方 jwglxt 学生课表查询
-/// 的常见结构编写（POST kbcx/xskbcx_cxXsKb.html，参数 xnm/xqm），
-/// 教务域名先从门户首页链接自动发现，找不到再试候选地址，
-/// 也可在课表设置里手动填写。不要把本文件当作已打通的证据。
+/// 成绩 / 考试 / 空教室同理：页面抓取优先，本文件接口兜底，
+/// 失败带可复制的脱敏诊断（不含 Cookie/学号/姓名）。
 protocol PortalService {
     var isLoggedIn: Bool { get }
     /// 拉取指定学期的课表。term 为 "学年起始年-学期码"，如 "2026-3"。
@@ -38,6 +44,9 @@ struct Course: Identifiable, Codable, Equatable {
     var courseCode: String?
     /// 教学班名称
     var className: String?
+    /// 手动添加的课程（本地存储，与同步课表合并展示，可删改）。
+    /// 可选字段保证旧缓存 JSON 仍可解码。
+    var isManual: Bool? = nil
 
     func isActive(inWeek week: Int) -> Bool {
         weeks.isEmpty || weeks.contains(week)
@@ -48,13 +57,22 @@ struct Course: Identifiable, Codable, Equatable {
             ? "第\(startPeriod)节"
             : "第\(startPeriod)-\(endPeriod)节"
     }
+
+    /// 合并去重键：课程名 + 星期 + 节次（门户日程合并、导入合并共用）。
+    var mergeKey: String {
+        "\(name)|\(weekday)|\(startPeriod)-\(endPeriod)"
+    }
 }
 
-/// 正方 jwglxt 课表实现（接口假设见文件头注释，待实测）。
+/// 正方 jwglxt 实现（接口假设见文件头注释，待真机校准）。
 final class ZhengfangPortalService: PortalService {
     var isLoggedIn: Bool {
         PortalSessionStore.hasSession
     }
+
+    /// 最近一次请求（课表/成绩/考试/空教室）的脱敏诊断，
+    /// 供失败时一键复制回传校准接口。
+    private(set) var lastDiagnostics: [PortalDiagnostic] = []
 
     func fetchSchedule(term: String) async throws -> [Course] {
         guard let academicTerm = AcademicTerm(parsing: term) else {
@@ -62,6 +80,8 @@ final class ZhengfangPortalService: PortalService {
         }
         return try await fetchSchedule(term: academicTerm)
     }
+
+    // MARK: - 路线
 
     /// 一条教务访问路线：WebVPN 改写，或直连基址。
     private enum Route {
@@ -77,56 +97,77 @@ final class ZhengfangPortalService: PortalService {
             }
         }
 
-        func scheduleURL(term: AcademicTerm) -> URL? {
-            let path = "/kbcx/xskbcx_cxXsKb.html?gnmkdm=\(PortalConfig.scheduleGnmkdm)"
+        /// 诊断用标签：只含域名+路径，不带查询串。
+        var diagnosticLabel: String {
             switch self {
-            case .webVPN(let base), .direct(let base):
-                return URL(string: base + path)
+            case .webVPN(let base):
+                return "WebVPN \(PortalDiagnostic.hostPath(ofBase: base))"
+            case .direct(let base):
+                return "直连 \(PortalDiagnostic.hostPath(ofBase: base))"
             }
         }
 
-        var referer: String {
+        var base: String {
             switch self {
-            case .webVPN(let base), .direct(let base):
-                return base + "/"
+            case .webVPN(let base), .direct(let base): return base
             }
+        }
+
+        func url(path: String) -> URL? {
+            URL(string: base + path)
+        }
+
+        var referer: String { base + "/" }
+    }
+
+    /// 路线优先级：手动覆盖直连 > WebVPN（张家港校区教务必须经
+    /// WebVPN，2026-12-24 用户确认）> 门户首页发现 > http/https 直连兜底。
+    /// 课表与教务扩展共用同一套路线逻辑，行为与原课表链路一致。
+    private func routes() async -> [Route] {
+        if let override = PortalConfig.jwglBaseOverride,
+           let normalized = PortalConfig.normalizedJwglBase(override) {
+            return [.direct(normalized)]
+        }
+        var routes: [Route] = []
+        if let captured = PortalConfig.webVPNAcademicBase {
+            routes.append(.webVPN(captured))
+        }
+        if let discovered = UserDefaults.standard
+            .string(forKey: PortalConfig.jwglBaseDiscoveredKey),
+           let normalized = PortalConfig.normalizedJwglBase(discovered),
+           !PortalConfig.jwglBaseCandidates.contains(normalized) {
+            routes.append(.direct(normalized))
+        }
+        if let fromPortal = await discoverJwglBaseFromPortal() {
+            let route = Route.direct(fromPortal)
+            if !routes.contains(where: { $0.label == route.label }) {
+                routes.append(route)
+            }
+        }
+        for candidate in PortalConfig.jwglBaseCandidates {
+            routes.append(.direct(candidate))
+        }
+        return routes
+    }
+
+    func logout() {
+        PortalSessionStore.clearKeychainCookies()
+        UserDefaults.standard.removeObject(forKey: PortalConfig.jwglBaseDiscoveredKey)
+        Task { @MainActor in
+            await PortalSessionStore.clearWebViewData()
         }
     }
 
+    // MARK: - 课表（原生接口路线，页面抓取的兜底）
+
     func fetchSchedule(term: AcademicTerm) async throws -> [Course] {
         guard isLoggedIn else { throw ServiceError.notLoggedIn }
+        lastDiagnostics = []
 
-        // 路线优先级：手动覆盖直连 > WebVPN（张家港校区教务必须经
-        // WebVPN，2026-12-24 用户确认）> 门户首页发现 > http/https 直连兜底。
         // 单条路线失败只记录原因并换下一条；全部失败时汇总报错，
         // 并区分校外需 WebVPN / http 被拦 / 会话过期。
-        var routes: [Route] = []
-        if let override = PortalConfig.jwglBaseOverride,
-           let normalized = PortalConfig.normalizedJwglBase(override) {
-            routes = [.direct(normalized)]
-        } else {
-            if let captured = PortalConfig.webVPNAcademicBase {
-                routes.append(.webVPN(captured))
-            }
-            if let discovered = UserDefaults.standard
-                .string(forKey: PortalConfig.jwglBaseDiscoveredKey),
-               let normalized = PortalConfig.normalizedJwglBase(discovered),
-               !PortalConfig.jwglBaseCandidates.contains(normalized) {
-                routes.append(.direct(normalized))
-            }
-            if let fromPortal = await discoverJwglBaseFromPortal() {
-                let route = Route.direct(fromPortal)
-                if !routes.contains(where: { $0.label == route.label }) {
-                    routes.append(route)
-                }
-            }
-            for candidate in PortalConfig.jwglBaseCandidates {
-                routes.append(.direct(candidate))
-            }
-        }
-
         var attempts: [String] = []
-        for route in routes {
+        for route in await routes() {
             do {
                 let courses = try await fetchSchedule(term: term, route: route)
                 if case .direct(let base) = route {
@@ -145,31 +186,190 @@ final class ZhengfangPortalService: PortalService {
         }
         throw ServiceError.transport(
             "课表同步失败。张家港校区校外访问教务需经 WebVPN，"
-                + "请点「重新登录」完成 WebVPN 统一身份认证，并在页面里打开一次教务系统后再同步。\n"
+                + "请点「重新登录」完成 WebVPN 统一身份认证，并在页面里打开一次教务系统后再同步；"
+                + "也可以用「导入课表」在教务页面里直接抓取。\n"
                 + attempts.joined(separator: "\n")
         )
     }
 
+    private func fetchSchedule(term: AcademicTerm, route: Route) async throws -> [Course] {
+        // 待真机校准：正方课表接口公开逆向为
+        //   POST {base}/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151
+        //   body: xnm=<学年>&xqm=<学期码>&kzlx=ck&xsdm=
+        // 旧假设 xskbcx_cxXsKb.html 并列兜底；WebVPN 改写后路径不变。
+        let paths = [
+            "/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=\(PortalConfig.scheduleGnmkdm)",
+            "/kbcx/xskbcx_cxXsKb.html?gnmkdm=\(PortalConfig.scheduleGnmkdm)",
+        ]
+        var lastError: ServiceError = .transport("教务地址不正确")
+        for path in paths {
+            do {
+                let data = try await requestAcademic(
+                    feature: "课表", route: route, path: path,
+                    body: formBody([
+                        ("xnm", "\(term.xnm)"), ("xqm", "\(term.xqm)"),
+                        ("kzlx", "ck"), ("xsdm", ""),
+                    ])
+                )
+                do {
+                    let courses = try ZhengfangScheduleParser.parse(data: data)
+                    recordDiagnostic(
+                        feature: "课表", route: route, outcome: "成功，\(courses.count) 门课程时段"
+                    )
+                    return courses
+                } catch ZhengfangScheduleParser.ParseError.htmlResponse {
+                    throw ServiceError.transport(htmlFailureMessage(data: data, fallback: "教务返回了非课表页面"))
+                } catch {
+                    throw ServiceError.transport("课表数据格式无法识别")
+                }
+            } catch let error as ServiceError {
+                lastError = error
+                continue
+            }
+        }
+        throw lastError
+    }
 
-    func logout() {
-        PortalSessionStore.clearKeychainCookies()
-        UserDefaults.standard.removeObject(forKey: PortalConfig.jwglBaseDiscoveredKey)
-        Task { @MainActor in
-            await PortalSessionStore.clearWebViewData()
+    // MARK: - 成绩 / 考试 / 空教室（接口兜底，假设待真机校准）
+
+    /// 成绩：假设 POST cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005
+    /// （调研校准口径，待本校真机验证），参数 xnm/xqm
+    /// （xqm 编码与课表一致）+ jqGrid 分页参数，响应 items 分页。
+    func fetchGrades(term: AcademicTerm) async throws -> [GradeRecord] {
+        try await fetchAcademicList(feature: "成绩") { route in
+            let data = try await requestAcademic(
+                feature: "成绩", route: route,
+                path: "/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=\(PortalConfig.gradesGnmkdm)",
+                body: formBody(jqGridBody(term: term))
+            )
+            return try parseList(data: data, feature: "成绩") {
+                try AcademicParsers.parseGrades(data: $0)
+            }
         }
     }
 
-    // MARK: - 单个教务地址的请求
+    /// 考试：假设 POST kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105，
+    /// 参数 xnm/xqm + jqGrid 分页参数。
+    func fetchExams(term: AcademicTerm) async throws -> [ExamRecord] {
+        try await fetchAcademicList(feature: "考试") { route in
+            let data = try await requestAcademic(
+                feature: "考试", route: route,
+                path: "/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=\(PortalConfig.examsGnmkdm)",
+                body: formBody(jqGridBody(term: term))
+            )
+            return try parseList(data: data, feature: "考试") {
+                try AcademicParsers.parseExams(data: $0)
+            }
+        }
+    }
 
-    private func fetchSchedule(term: AcademicTerm, route: Route) async throws -> [Course] {
-        // 待实测：正方常见路径与参数。
-        //   POST {base}/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151
-        //   body: xnm=<学年>&xqm=<学期码>&kzlx=ck
-        // WebVPN 路线使用登录时捕获的改写基址发出。
-        guard let url = route.scheduleURL(term: term) else {
+    /// 空教室：假设 POST cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155
+    /// （调研校准口径，待本校真机验证）。zcd 为周次位掩码
+    /// （第 n 周 = 2^(n-1)）、jcd 为节次位掩码（第 n 节 = 2^(n-1)）；
+    /// 该接口字段缺一可能返回 500，故校区/教学楼/场地类别等
+    /// 常见字段一并给全（空字符串表示不限），查不到优雅降级。
+    func fetchEmptyRooms(
+        term: AcademicTerm, query: EmptyRoomQuery
+    ) async throws -> [EmptyRoom] {
+        try await fetchAcademicList(feature: "空教室") { route in
+            // 位掩码：周次与节次各占一位（调研口径，待真机校准）。
+            let weekMask = 1 << max(0, query.week - 1)
+            var periodMask = 0
+            for period in query.startPeriod...max(query.startPeriod, query.endPeriod) {
+                periodMask |= 1 << max(0, period - 1)
+            }
+            var fields = jqGridBody(term: term)
+            fields += [
+                ("xqh_id", ""), ("jxl_id", ""), ("cdlb_id", ""),
+                ("cdmc", ""), ("lh", ""), ("jyfs", "0"),
+                ("zcd", "\(weekMask)"),
+                ("xqj", "\(query.weekday)"),
+                ("jcd", "\(periodMask)"),
+            ]
+            let data = try await requestAcademic(
+                feature: "空教室", route: route,
+                path: "/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=\(PortalConfig.emptyRoomsGnmkdm)",
+                body: formBody(fields)
+            )
+            return try parseList(data: data, feature: "空教室") {
+                try AcademicParsers.parseEmptyRooms(data: $0)
+            }
+        }
+    }
+
+    private func jqGridBody(term: AcademicTerm) -> [(String, String)] {
+        [
+            ("xnm", "\(term.xnm)"), ("xqm", "\(term.xqm)"),
+            ("_search", "false"),
+            ("nd", "\(Int(Date().timeIntervalSince1970 * 1000))"),
+            ("queryModel.showCount", "5000"),
+            ("queryModel.currentPage", "1"),
+            ("queryModel.sortName", ""),
+            ("queryModel.sortOrder", "asc"),
+            ("time", "0"),
+        ]
+    }
+
+    /// 教务扩展通用流程：逐路线尝试，全部失败抛带诊断的错误。
+    private func fetchAcademicList<T>(
+        feature: String,
+        attempt: (Route) async throws -> [T]
+    ) async throws -> [T] {
+        guard isLoggedIn else { throw ServiceError.notLoggedIn }
+        lastDiagnostics = []
+        var attempts: [String] = []
+        for route in await routes() {
+            do {
+                let items = try await attempt(route)
+                if case .direct(let base) = route {
+                    UserDefaults.standard.set(
+                        base, forKey: PortalConfig.jwglBaseDiscoveredKey
+                    )
+                }
+                recordDiagnostic(
+                    feature: feature, route: route, outcome: "成功，\(items.count) 条"
+                )
+                return items
+            } catch let error as ServiceError {
+                if case .transport(let detail) = error {
+                    attempts.append("\(route.label)：\(detail)")
+                    continue
+                }
+                throw error
+            }
+        }
+        throw AcademicFetchError(
+            message: "\(feature)查询失败。接口路径为常见假设、待真机校准；"
+                + "可改用「页面导入」在教务页面里直接抓取，或复制诊断回传校准。\n"
+                + attempts.joined(separator: "\n"),
+            diagnostics: lastDiagnostics
+        )
+    }
+
+    private func parseList<T>(
+        data: Data, feature: String, parse: (Data) throws -> [T]
+    ) throws -> [T] {
+        do {
+            return try parse(data)
+        } catch AcademicParsers.ParseError.htmlResponse {
+            throw ServiceError.transport(
+                htmlFailureMessage(data: data, fallback: "教务返回了非\(feature)页面")
+            )
+        } catch {
+            throw ServiceError.transport("\(feature)数据格式无法识别")
+        }
+    }
+
+    // MARK: - 单条路线的请求与失败分类
+
+    /// 向一条路线发 POST 并做通用失败分类（登录重定向 / 状态码），
+    /// 成功返回响应体；每次尝试都记一条脱敏诊断。
+    private func requestAcademic(
+        feature: String, route: Route, path: String, body: String
+    ) async throws -> Data {
+        guard let url = route.url(path: path) else {
             throw ServiceError.transport("教务地址不正确")
         }
-
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
@@ -181,46 +381,115 @@ final class ZhengfangPortalService: PortalService {
                          forHTTPHeaderField: "Accept")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         request.setValue(route.referer, forHTTPHeaderField: "Referer")
-        let body = "xnm=\(term.xnm)&xqm=\(term.xqm)&kzlx=ck"
         request.httpBody = body.data(using: .utf8)
 
-        let (data, response) = try await perform(request)
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await perform(request)
+        } catch let error as ServiceError {
+            recordDiagnostic(
+                feature: feature, route: route, path: path,
+                outcome: error.errorDescription ?? "请求失败"
+            )
+            throw error
+        }
+
+        func fail(_ message: String) -> ServiceError {
+            lastDiagnostics.append(PortalDiagnostic(
+                feature: feature,
+                route: route.diagnosticLabel,
+                httpStatus: response.statusCode,
+                finalHostPath: PortalDiagnostic.hostPath(of: response.url),
+                businessCode: businessCode(in: data),
+                responseBytes: data.count,
+                snippet: PortalDiagnostic.redactedSnippet(from: data),
+                outcome: message
+            ))
+            return .transport(message)
+        }
 
         // 会话过期时教务会 302 到 CAS，URLSession 跟随重定向后
         // 最终落在 ids2 域名；也可能直接返回登录页 HTML。
         if let finalURL = response.url, isLoginURL(finalURL) {
-            throw ServiceError.transport(
+            throw fail(
                 finalURL.host == PortalConfig.webVPNGatewayHost || finalURL.host == PortalConfig.webVPNEntryHost
                     ? "WebVPN 会话已过期，请重新登录 WebVPN"
                     : "门户会话已过期，请重新登录"
             )
         }
         if response.statusCode == 401 || response.statusCode == 403 {
-            throw ServiceError.transport("会话已过期或无访问权限，请重新登录 WebVPN")
+            throw fail("会话已过期或无访问权限，请重新登录 WebVPN")
         }
         if response.statusCode == 404 {
-            throw ServiceError.transport("该教务地址无课表接口")
+            throw fail("该教务地址无此接口")
         }
         guard (200...299).contains(response.statusCode) else {
-            throw ServiceError.transport("教务系统返回 \(response.statusCode)")
+            throw fail("教务系统返回 \(response.statusCode)")
         }
+        lastDiagnostics.append(PortalDiagnostic(
+            feature: feature,
+            route: route.diagnosticLabel,
+            httpStatus: response.statusCode,
+            finalHostPath: PortalDiagnostic.hostPath(of: response.url),
+            businessCode: businessCode(in: data),
+            responseBytes: data.count,
+            snippet: PortalDiagnostic.redactedSnippet(from: data),
+            outcome: "HTTP 成功，待解析"
+        ))
+        return data
+    }
 
-        do {
-            return try ZhengfangScheduleParser.parse(data: data)
-        } catch ZhengfangScheduleParser.ParseError.htmlResponse {
-            // 200 但返回 HTML：多半是登录页或无权限页。
-            // 含 CAS 标记按会话过期处理，否则按地址不对换候选。
-            let text = String(data: data.prefix(4096), encoding: .utf8)?.lowercased() ?? ""
-            if text.contains("enlink") || text.contains("校外访问请登录") {
-                throw ServiceError.transport("WebVPN 未登录或会话已过期，请重新登录 WebVPN")
+    private func recordDiagnostic(
+        feature: String, route: Route, path: String? = nil, outcome: String
+    ) {
+        lastDiagnostics.append(PortalDiagnostic(
+            feature: feature,
+            route: route.diagnosticLabel,
+            httpStatus: nil,
+            finalHostPath: path.flatMap {
+                PortalDiagnostic.hostPath(of: route.url(path: $0))
+            },
+            businessCode: nil,
+            responseBytes: nil,
+            snippet: nil,
+            outcome: outcome
+        ))
+    }
+
+    /// 响应 JSON 里的业务码（code/status 等常见键），仅供诊断。
+    private func businessCode(in data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any] else { return nil }
+        for key in ["code", "status", "retCode", "errorCode"] {
+            if let value = dict[key] as? NSNumber { return "\(key)=\(value.stringValue)" }
+            if let value = dict[key] as? String, value.count <= 16 {
+                return "\(key)=\(value)"
             }
-            if text.contains("cas/login") || text.contains(PortalConfig.casHost) {
-                throw ServiceError.transport("门户会话已过期，请重新登录")
-            }
-            throw ServiceError.transport("教务返回了非课表页面")
-        } catch {
-            throw ServiceError.business(code: -1, message: "课表数据格式无法识别")
         }
+        return nil
+    }
+
+    /// 200 但返回 HTML：多半是登录页或无权限页。
+    /// 含 CAS 标记按会话过期处理，否则按地址不对换候选。
+    private func htmlFailureMessage(data: Data, fallback: String) -> String {
+        let text = String(data: data.prefix(4096), encoding: .utf8)?.lowercased() ?? ""
+        if text.contains("enlink") || text.contains("校外访问请登录") {
+            return "WebVPN 未登录或会话已过期，请重新登录 WebVPN"
+        }
+        if text.contains("cas/login") || text.contains(PortalConfig.casHost) {
+            return "门户会话已过期，请重新登录"
+        }
+        return fallback
+    }
+
+    private func formBody(_ fields: [(String, String)]) -> String {
+        fields.map { key, value in
+            let encoded = value.addingPercentEncoding(
+                withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+            ) ?? value
+            return "\(key)=\(encoded)"
+        }.joined(separator: "&")
     }
 
     /// 从门户首页 HTML 的 href 里找教务链接，推导教务基址。

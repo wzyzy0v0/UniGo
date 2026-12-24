@@ -78,6 +78,22 @@ enum PortalConfig {
     /// 待实测：正方课表查询功能号（gnmkdm），不同学校配置可能不同；
     /// 多数部署不校验或只校验登录态，错误时服务端可能返回无权限页。
     static let scheduleGnmkdm = "N2151"
+    /// 待真机校准：成绩 / 考试 / 空教室的常见 gnmkdm 假设。
+    /// 页面抓取路线优先（见 AcademicImportView），接口路线只作兜底；
+    /// 抓不到时诊断信息会带上实际路径与状态码，便于回传校准。
+    static let gradesGnmkdm = "N305005"
+    static let examsGnmkdm = "N358105"
+    static let emptyRoomsGnmkdm = "N2155"
+
+    /// 教务页面路径假设（拼在 WebVPN 改写基址或直连基址之后）。
+    /// 仅用于导入容器里的「打开课表页」等快捷按钮；拼错时用户
+    /// 仍可在容器里手动点到目标页再点「导入当前页」。
+    enum PagePath {
+        static let schedule = "/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=\(scheduleGnmkdm)&layout=default"
+        static let grades = "/cjcx/cjcx_cxXsgrcj.html?gnmkdm=\(gradesGnmkdm)&layout=default"
+        static let exams = "/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=\(examsGnmkdm)&layout=default"
+        static let emptyRooms = "/cdjy/cdjy_cxKxcdlb.html?gnmkdm=\(emptyRoomsGnmkdm)&layout=default"
+    }
 
     static var jwglBaseOverride: String? {
         get {
@@ -287,5 +303,63 @@ enum PeriodSchedule {
     static func endDate(period: Int, on day: Date) -> Date? {
         guard let start = startDate(period: period, on: day) else { return nil }
         return start.addingTimeInterval(TimeInterval(periodMinutes * 60))
+    }
+}
+
+/// 法定节假日标注（2026-2027 学年，硬编码）。
+///
+/// 来源口径：按国务院放假安排的历年常识排布（元旦/春节/清明/
+/// 劳动节/端午/中秋/国庆的日期与常见连休天数），**待与国务院
+/// 2026、2027 年正式放假通知核对**；调休上班日各年不同，
+/// 未核对前不标注调休，避免标错。仅用于课表周视图/今日列表
+/// 的提示标注，不参与课程过滤（调休补课日仍按课表显示）。
+enum HolidayCalendar {
+    struct Holiday: Identifiable {
+        var name: String
+        /// 起止日期（含），本地时区零点
+        var start: Date
+        var end: Date
+        var id: String { "\(name)-\(start.timeIntervalSince1970)" }
+    }
+
+    private static func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        return Calendar.current.date(from: components) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    /// 2026-2027 学年（2026 秋 + 2027 春）节假日，待核对。
+    static let holidays2026_2027: [Holiday] = [
+        Holiday(name: "中秋节", start: date(2026, 9, 25), end: date(2026, 9, 27)),
+        Holiday(name: "国庆节", start: date(2026, 10, 1), end: date(2026, 10, 7)),
+        Holiday(name: "元旦", start: date(2027, 1, 1), end: date(2027, 1, 3)),
+        // 2027 年春节（除夕 2 月 5 日）常见连休，待核对。
+        Holiday(name: "春节", start: date(2027, 2, 5), end: date(2027, 2, 11)),
+        Holiday(name: "清明节", start: date(2027, 4, 3), end: date(2027, 4, 5)),
+        Holiday(name: "劳动节", start: date(2027, 5, 1), end: date(2027, 5, 5)),
+        Holiday(name: "端午节", start: date(2027, 6, 8), end: date(2027, 6, 10)),
+    ]
+
+    /// 某天命中的节假日名称（无则 nil）。
+    static func holidayName(on day: Date) -> String? {
+        let target = Calendar.current.startOfDay(for: day)
+        return holidays2026_2027.first {
+            target >= Calendar.current.startOfDay(for: $0.start)
+                && target <= Calendar.current.startOfDay(for: $0.end)
+        }?.name
+    }
+
+    /// 某教学周内包含的节假日名称（去重，周次条提示用）。
+    static func holidayNames(inWeekStarting monday: Date) -> [String] {
+        var names: [String] = []
+        for offset in 0..<7 {
+            guard let day = Calendar.current.date(byAdding: .day, value: offset, to: monday),
+                  let name = holidayName(on: day), !names.contains(name)
+            else { continue }
+            names.append(name)
+        }
+        return names
     }
 }

@@ -46,7 +46,7 @@ enum ZhengfangScheduleParser {
 
     // MARK: - 顶层结构
 
-    private static func extractRows(from object: Any) -> [[String: Any]]? {
+    static func extractRows(from object: Any) -> [[String: Any]]? {
         if let array = object as? [Any] {
             return array.compactMap { $0 as? [String: Any] }
         }
@@ -125,19 +125,31 @@ enum ZhengfangScheduleParser {
     }
 
     /// 节次：jcs 形如 "3-4"；jc 形如 "3-4节"；也有拆成 qssj/jssj 的部署。
-    private static func parsePeriods(_ row: [String: Any]) -> (start: Int, end: Int) {
-        if let text = string(row, ["jcs", "jc", "periods"]) {
-            let numbers = integers(in: text)
-            if numbers.count >= 2 {
-                return (min(numbers[0], numbers[1]), max(numbers[0], numbers[1]))
-            }
-            if numbers.count == 1 {
-                return (numbers[0], numbers[0])
-            }
+    static func parsePeriods(_ row: [String: Any]) -> (start: Int, end: Int) {
+        if let text = string(row, ["jcs", "jc", "periods"]),
+           let periods = parsePeriodText(text) {
+            return periods
         }
         let start = string(row, ["qssj", "startPeriod"]).flatMap(Int.init) ?? 1
         let end = string(row, ["jssj", "endPeriod"]).flatMap(Int.init) ?? start
         return (start, max(start, end))
+    }
+
+    /// 节次文本解析："1-2节"、"第1-2节"、"0102"（四位补零）、"3"。
+    static func parsePeriodText(_ text: String) -> (start: Int, end: Int)? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        // 四位补零形态 0102 = 第 1-2 节（无分隔符且恰好 4 位数字）。
+        if trimmed.count == 4, trimmed.allSatisfy({ $0.isNumber }),
+           let start = Int(trimmed.prefix(2)), let end = Int(trimmed.suffix(2)),
+           start >= 1, end >= start {
+            return (start, end)
+        }
+        let numbers = integers(in: trimmed)
+        guard let first = numbers.first, first >= 1 else { return nil }
+        if numbers.count >= 2 {
+            return (min(first, numbers[1]), max(first, numbers[1]))
+        }
+        return (first, first)
     }
 
     /// 周次文本：如 "1-16周"、"1-8周,10-16周"、"2-16周(双)"、"1,3,5周"。
@@ -170,7 +182,7 @@ enum ZhengfangScheduleParser {
 
     // MARK: - 工具
 
-    private static func string(_ row: [String: Any], _ keys: [String]) -> String? {
+    static func string(_ row: [String: Any], _ keys: [String]) -> String? {
         for key in keys {
             if let value = row[key] as? String {
                 let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -182,7 +194,7 @@ enum ZhengfangScheduleParser {
         return nil
     }
 
-    private static func integers(in text: String) -> [Int] {
+    static func integers(in text: String) -> [Int] {
         var result: [Int] = []
         var current = ""
         for character in text {

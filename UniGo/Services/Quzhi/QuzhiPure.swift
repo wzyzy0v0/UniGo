@@ -592,3 +592,143 @@ enum PreDeductPolicy {
         return 0
     }
 }
+
+// MARK: - 充值（套餐金额单位：元字符串；钱包余额单位：厘，严禁混用）
+
+/// 充值纯逻辑：金额规整、订单签名、支付方式与 orderInfo 校验。
+/// 口径：《趣智校园逆向分析文档》8.3 / 8.5 / 9.4。
+enum RechargePolicy {
+    static let minYuan = 0.01
+    static let maxYuan = 10000.0
+    /// 支付宝 payWay 标识。
+    static let alipayPayWay = "2"
+
+    /// 规整充值金额（元）：合法范围 0.01~10000、最多两位小数，
+    /// 去掉多余小数位与前导零（"10.00"→"10"、"10.50"→"10.5"、"0.10"→"0.1"）。
+    /// 签名与下单必须用同一规整结果，否则服务端拒绝。非法返回 nil。
+    static func normalizeAmount(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts.count == 2 else { return nil }
+        let intPart = String(parts[0])
+        let fracPart = parts.count == 2 ? String(parts[1]) : ""
+        guard !intPart.isEmpty, intPart.allSatisfy({ $0.isNumber && $0.isASCII }),
+              fracPart.count <= 2,
+              fracPart.allSatisfy({ $0.isNumber && $0.isASCII }),
+              parts.count == 1 || !fracPart.isEmpty
+        else { return nil }
+        guard let value = Double(text), value.isFinite,
+              value >= minYuan, value <= maxYuan else { return nil }
+        let intTrimmed = String(intPart.drop(while: { $0 == "0" }))
+        let intOut = intTrimmed.isEmpty ? "0" : intTrimmed
+        var fracOut = fracPart
+        while fracOut.hasSuffix("0") { fracOut.removeLast() }
+        return fracOut.isEmpty ? intOut : "\(intOut).\(fracOut)"
+    }
+
+    /// Double 金额（元）规整：先定到分再走字符串规整，避免浮点尾巴进签名。
+    static func normalizeAmount(yuan value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        return normalizeAmount(String(format: "%.2f",
+                                      locale: Locale(identifier: "en_US_POSIX"), value))
+    }
+
+    /// payWay 是否含支付宝 "2"。分隔符形态（"1,2"）按段精确匹配，
+    /// 无分隔符形态按文档口径「含 2」判断。
+    static func payWayAllowsAlipay(_ payWay: String?) -> Bool {
+        guard let payWay, !payWay.isEmpty else { return false }
+        let tokens = payWay.split(whereSeparator: { ",;|/ ".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if tokens.count > 1 { return tokens.contains(alipayPayWay) }
+        return payWay.contains(alipayPayWay)
+    }
+
+    /// App Pay 单校验：orderInfo 须含 `sign=` 且非 http 开头，
+    /// 否则是网页支付链接，不能拿去拉起支付宝。
+    static func isAlipayOrderInfo(_ orderInfo: String?) -> Bool {
+        guard let orderInfo else { return false }
+        let text = orderInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.contains("sign=") else { return false }
+        return !text.lowercased().hasPrefix("http")
+    }
+
+    /// 拉起支付宝的 URL（无官方 SDK 时的 scheme 拼接，orderInfo 整体百分号编码，
+    /// 只编码一次）。未真机验证：打不开时 UI 须给复制订单串兜底。
+    static func alipayURLString(orderInfo: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encoded = orderInfo.addingPercentEncoding(withAllowedCharacters: allowed)
+            ?? orderInfo
+        return "alipays://platformapi/startapp?appId=20000067&orderSuffix=\(encoded)"
+    }
+}
+
+/// 充值订单签名（文档 8.3 原文）：四字段按 key 字典序拼 `key+value`，
+/// 末尾补 `sign-kailu=`，MD5 小写。rechargeMoney 须先经规整。
+/// 注意与蓝牙嵌套签名（BleSign）是两套，不要混用。
+enum RechargeSign {
+    static func signature(loginCode: String, payWay: String,
+                          rechargeMoney: String, telPhone: String) -> String {
+        let signed = ["loginCode": loginCode, "payWay": payWay,
+                      "rechargeMoney": rechargeMoney, "telPhone": telPhone]
+        let raw = signed.keys.sorted().map { $0 + (signed[$0] ?? "") }.joined()
+            + "sign-kailu="
+        return QuzhiCrypto.md5Hex(raw)
+    }
+}
+
+// MARK: - 月账单汇总（账单金额单位：元）
+
+struct BillSummary: Equatable {
+    var totalYuan: Double
+    var count: Int
+    var averageYuan: Double { count > 0 ? totalYuan / Double(count) : 0 }
+    var maxYuan: Double
+
+    static let empty = BillSummary(totalYuan: 0, count: 0, maxYuan: 0)
+}
+
+enum BillStats {
+    /// 汇总一月消费（元）。只统计有限正数，异常值不进汇总。
+    static func summarize(amountsYuan: [Double]) -> BillSummary {
+        let valid = amountsYuan.filter { $0.isFinite && $0 > 0 }
+        guard !valid.isEmpty else { return .empty }
+        return BillSummary(totalYuan: valid.reduce(0, +),
+                           count: valid.count,
+                           maxYuan: valid.max() ?? 0)
+    }
+
+    /// "yyyy-MM" 月份平移（跨年自动进位），非法输入返回 nil。
+    static func shiftedMonth(_ month: String, by offset: Int) -> String? {
+        let parts = month.split(separator: "-")
+        guard parts.count == 2, let year = Int(parts[0]), let mon = Int(parts[1]),
+              (1...12).contains(mon) else { return nil }
+        let total = year * 12 + (mon - 1) + offset
+        guard total >= 0 else { return nil }
+        return String(format: "%04d-%02d", total / 12, total % 12 + 1)
+    }
+}
+
+// MARK: - 低余额提醒判定
+
+enum LowBalanceDecision: Equatable {
+    case notify   // 低于阈值且今天还没提醒过
+    case reset    // 余额已回升到阈值以上，清除提醒记录（再跌破可再提醒）
+    case none     // 今天已提醒过，防刷屏
+}
+
+enum LowBalancePolicy {
+    static let defaultThresholdYuan = 5.0
+
+    /// 纯判定：balance/threshold 单位均为元（钱包厘已在模型层换算）。
+    /// lastNotifiedDay 为 "yyyy-MM-dd"，nil = 未提醒/已重置。
+    static func decide(balanceYuan: Double, thresholdYuan: Double,
+                       lastNotifiedDay: String?, today: String) -> LowBalanceDecision {
+        guard balanceYuan.isFinite, thresholdYuan > 0 else { return .none }
+        if balanceYuan >= thresholdYuan {
+            return lastNotifiedDay == nil ? .none : .reset
+        }
+        return lastNotifiedDay == today ? .none : .notify
+    }
+}
