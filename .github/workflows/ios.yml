@@ -11,7 +11,7 @@ jobs:
   build:
     # UniGo 最低 iOS 26，需要 Xcode 26 / iOS 26 SDK，故用 macos-26 runner。
     # 若该镜像暂未提供或 Xcode 版本不足，构建会直接失败，需调整 runner。
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 30
 
     steps:
