@@ -28,7 +28,7 @@ targets:
       path: UniGo/Info.plist
       properties:
         CFBundleDisplayName: UniGo
-        CFBundleShortVersionString: "0.1.1"
+        CFBundleShortVersionString: "0.2.0"
         CFBundleVersion: "2"
         CFBundleURLTypes:
           - CFBundleURLName: com.wzyzy0v0.unigo.widget
@@ -74,7 +74,7 @@ targets:
       path: WidgetExtension/Info.plist
       properties:
         CFBundleDisplayName: UniGo 小组件
-        CFBundleShortVersionString: "0.1.1"
+        CFBundleShortVersionString: "0.2.0"
         CFBundleVersion: "2"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

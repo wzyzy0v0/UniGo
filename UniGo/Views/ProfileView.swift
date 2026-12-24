@@ -47,7 +47,7 @@ struct ProfileView: View {
                         }
                     }
                     LabeledContent {
-                        Text("0.1.1").foregroundStyle(.secondary)
+                        Text("0.2.0").foregroundStyle(.secondary)
                     } label: {
                         Label("关于 UniGo", systemImage: "info.circle")
                     }
