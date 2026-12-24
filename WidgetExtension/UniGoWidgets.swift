@@ -1,0 +1,146 @@
+import AppIntents
+import SwiftUI
+import WidgetKit
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
+
+/// UniGo 小组件扩展：桌面/锁屏小组件 + 控制中心开关 + 用水灵动岛。
+/// 当前为骨架，数据来自 App Group 共享快照，接入后填充真实内容。
+
+// MARK: - 桌面小组件
+
+struct UniGoEntry: TimelineEntry {
+    var date: Date
+    var snapshot: WidgetSnapshot
+}
+
+struct UniGoProvider: TimelineProvider {
+    func placeholder(in context: Context) -> UniGoEntry {
+        UniGoEntry(date: Date(), snapshot: .placeholder)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (UniGoEntry) -> Void) {
+        completion(UniGoEntry(date: Date(), snapshot: WidgetSharedStore.read()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<UniGoEntry>) -> Void) {
+        let entry = UniGoEntry(date: Date(), snapshot: WidgetSharedStore.read())
+        let next = Date().addingTimeInterval(15 * 60)
+        completion(Timeline(entries: [entry], policy: .after(next)))
+    }
+}
+
+struct UniGoWidgetView: View {
+    var entry: UniGoEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("UniGo", systemImage: "graduationcap")
+                .font(.headline)
+            if let name = entry.snapshot.nextCourseName {
+                Text(name)
+                    .font(.subheadline)
+                if let time = entry.snapshot.nextCourseTime {
+                    Text(time)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("登录后显示课表与余额")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if entry.snapshot.waterRunning {
+                Label("热水使用中", systemImage: "drop.fill")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+}
+
+struct UniGoWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "UniGoWidget", provider: UniGoProvider()) { entry in
+            UniGoWidgetView(entry: entry)
+        }
+        .configurationDisplayName("UniGo")
+        .description("下一节课、热水状态与校园卡余额")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
+    }
+}
+
+// MARK: - 控制中心开关
+
+/// 控制中心一键开水/关水。当前为占位，接入趣智后执行真实开阀；
+/// 开阀涉及扣费，正式版需确认与状态回读，不做盲开。
+struct WaterToggleIntent: AppIntent {
+    static var title: LocalizedStringResource = "热水开关"
+
+    func perform() async throws -> some IntentResult {
+        // TODO: 接入 QuzhiService 后在此开阀/关阀并回读设备状态。
+        .result()
+    }
+}
+
+struct UniGoWaterControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "UniGoWaterControl") {
+            ControlWidgetButton(action: WaterToggleIntent()) {
+                Label("热水", systemImage: "drop")
+            }
+        }
+        .displayName("热水开关")
+        .description("开启或关闭宿舍热水")
+    }
+}
+
+// MARK: - 用水灵动岛 / 实时活动
+
+#if canImport(ActivityKit)
+struct UniGoWaterLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: WaterLiveActivityAttributes.self) { context in
+            HStack {
+                Label(context.state.deviceName, systemImage: "drop.fill")
+                Spacer()
+                Text(context.state.startedAt, style: .timer)
+                    .monospacedDigit()
+            }
+            .padding()
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Label(context.state.deviceName, systemImage: "drop.fill")
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(context.state.startedAt, style: .timer)
+                        .monospacedDigit()
+                }
+            } compactLeading: {
+                Image(systemName: "drop.fill")
+            } compactTrailing: {
+                Text(context.state.startedAt, style: .timer)
+                    .monospacedDigit()
+                    .frame(width: 44)
+            } minimal: {
+                Image(systemName: "drop.fill")
+            }
+        }
+    }
+}
+#endif
+
+@main
+struct UniGoWidgets: WidgetBundle {
+    var body: some Widget {
+        UniGoWidget()
+        UniGoWaterControl()
+        #if canImport(ActivityKit)
+        UniGoWaterLiveActivity()
+        #endif
+    }
+}

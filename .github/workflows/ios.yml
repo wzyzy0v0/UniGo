@@ -1,0 +1,111 @@
+name: Build iOS
+
+# 无签名构建 IPA 并上传 artifact；安装与更新走 SideStore 自签。
+# 借鉴 LinYu iOS 的 CI 做法（MIT，见 NOTICE）。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    # UniGo 最低 iOS 26，需要 Xcode 26 / iOS 26 SDK，故用 macos-26 runner。
+    # 若该镜像暂未提供或 Xcode 版本不足，构建会直接失败，需调整 runner。
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 显示工具链版本
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成占位图标（正式 logo 由用户提供后替换为入库文件）
+        run: |
+          python3 - <<'PY'
+          import struct, zlib
+          size = 1024
+          rows = []
+          for y in range(size):
+              row = bytearray(b"\x00")
+              for x in range(size):
+                  inside = 312 <= x < 712 and 312 <= y < 712
+                  row += bytes((255, 255, 255) if inside else (0, 122, 255))
+              rows.append(bytes(row))
+          def chunk(kind, data):
+              return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+          png = b"\x89PNG\r\n\x1a\n"
+          png += chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(b"".join(rows), 9))
+          png += chunk(b"IEND", b"")
+          open("UniGo/Assets.xcassets/AppIcon.appiconset/icon-1024.png", "wb").write(png)
+          PY
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 构建未签名 Archive
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project UniGo.xcodeproj \
+            -scheme UniGo \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/UniGo.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ENABLE_BITCODE=NO
+
+      - name: 校验产物并打包成 ipa
+        run: |
+          set -euo pipefail
+          APP="build/UniGo.xcarchive/Products/Applications/UniGo.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::没有找到 UniGo.app，Archive 可能失败了"
+            find build -maxdepth 4 -type d | head -40
+            exit 1
+          fi
+          EXT="$APP/PlugIns/UniGoWidgets.appex"
+          test -f "$EXT/UniGoWidgets"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist")" = "com.apple.widgetkit-extension"
+
+          # Archive 关闭了签名：仅生成 entitlements 文件并不会把 App Group
+          # 写进二进制。给 SideStore 保留可读取的权限声明，安装时仍须
+          # 用户账号重新签名。先签扩展，再签宿主；这不是开发者证书签名。
+          codesign --force --sign - --timestamp=none --entitlements WidgetExtension/UniGoWidgets.entitlements "$EXT"
+          codesign --force --sign - --timestamp=none --entitlements UniGo/UniGo.entitlements "$APP"
+          codesign --verify --strict "$EXT"
+          codesign --verify --strict "$APP"
+          codesign --display --entitlements - --xml "$EXT" > build/widget-entitlements.plist
+          codesign --display --entitlements - --xml "$APP" > build/app-entitlements.plist
+          python3 - <<'PY'
+          import plistlib
+          expected = ["group.com.wzyzy0v0.unigo"]
+          for path in ["build/widget-entitlements.plist", "build/app-entitlements.plist"]:
+              with open(path, "rb") as source:
+                  actual = plistlib.load(source).get("com.apple.security.application-groups")
+              assert actual == expected, f"Shared group missing in {path}"
+          PY
+
+          rm -rf build/Payload build/UniGo-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -qry UniGo-unsigned.ipa Payload
+          echo "ipa 大小：$(du -sh UniGo-unsigned.ipa | cut -f1)"
+
+      - name: 上传 ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniGo-unsigned-ipa
+          path: build/UniGo-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

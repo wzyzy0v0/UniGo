@@ -1,0 +1,84 @@
+name: UniGo
+
+options:
+  bundleIdPrefix: com.wzyzy0v0
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    # Actions 无开发者证书；打包时附加 ad-hoc 权限声明，安装仍须用户自签（SideStore）。
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+
+targets:
+  UniGo:
+    type: application
+    platform: iOS
+    sources:
+      - path: UniGo
+        excludes:
+          - Info.plist
+      - path: Shared
+    info:
+      path: UniGo/Info.plist
+      properties:
+        CFBundleDisplayName: UniGo
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.wzyzy0v0.unigo.widget
+            CFBundleURLSchemes:
+              - unigo
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSBluetoothAlwaysUsageDescription: 用于搜索并连接宿舍热水器，控制开阀与关阀
+        NSBluetoothPeripheralUsageDescription: 用于连接宿舍热水器
+        NSCameraUsageDescription: 用于扫描设备二维码以绑定设备
+        NSFaceIDUsageDescription: 用于查看校园卡付款码时验证身份
+        NSSupportsLiveActivities: true
+    entitlements:
+      path: UniGo/UniGo.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.wzyzy0v0.unigo
+    dependencies:
+      - target: UniGoWidgets
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wzyzy0v0.unigo
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  UniGoWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WidgetExtension
+      - path: Shared
+    info:
+      path: WidgetExtension/Info.plist
+      properties:
+        CFBundleDisplayName: UniGo 小组件
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WidgetExtension/UniGoWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.wzyzy0v0.unigo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wzyzy0v0.unigo.widgets
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
