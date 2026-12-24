@@ -8,7 +8,7 @@ import UIKit
 /// 无令牌时以跳转入口与导入入口为主；有令牌（2 小时窗口）显示
 /// 余额、账单、服务端付款码与令牌剩余时间。
 /// 充值不做（支付绑微信），离线付款码不做。
-/// 供 LifeView 以 NavigationLink 推入，本页不自带 NavigationStack。
+/// 供首页以 NavigationLink 推入，本页不自带 NavigationStack。
 struct EcardView: View {
     @StateObject private var store = EcardStore()
     @Environment(\.scenePhase) private var scenePhase

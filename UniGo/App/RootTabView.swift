@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 底部 Tab：首页 / 课表 / 生活 / 我的。
+/// 底部 Tab：首页 / 课表 / 热水 / 我的。
 ///
 /// 直接用系统原生 TabView，iOS 26 上自动获得悬浮胶囊式
 /// Liquid Glass Tab 栏，不自绘导航栏。
@@ -13,8 +13,10 @@ struct RootTabView: View {
             Tab("课表", systemImage: "calendar") {
                 ScheduleView()
             }
-            Tab("生活", systemImage: "cup.and.saucer") {
-                LifeView()
+            Tab("热水", systemImage: "drop.fill") {
+                NavigationStack {
+                    WaterView()
+                }
             }
             Tab("我的", systemImage: "person.crop.circle") {
                 ProfileView()

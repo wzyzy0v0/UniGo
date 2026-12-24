@@ -30,8 +30,12 @@ enum PortalConfig {
     /// 开学日期（第一周周一），UserDefaults 存 timeIntervalSince1970
     static let semesterStartKey = "portal.semesterStartDate"
 
-    /// 待实测：正方 jwglxt 候选部署地址，按可能性排序。
+    /// 教务候选地址。首选 jwxt.just.edu.cn：教务处《本科学生选课
+    /// 操作指南》（2023-12）公布的教务域名为 jwxt.just.edu.cn/jwglxt；
+    /// 其 https 是否可用待真机实测（指南写的是 http）。其余为常见
+    /// 部署形态兜底，逐个试通后缓存。
     static let jwglBaseCandidates: [String] = [
+        "https://jwxt.just.edu.cn/jwglxt",
         "https://jwglxt.just.edu.cn/jwglxt",
         "https://jwgl.just.edu.cn/jwglxt",
         "https://jw.just.edu.cn/jwglxt",

@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 
-/// 首页：今日课程、热水状态、校园卡余额速览。
+/// 首页：今日课程、热水一键跳转、校园码一键跳转。
 struct HomeView: View {
     @ObservedObject private var quzhi = QuzhiService.shared
     @State private var snapshot = WidgetSharedStore.read()
+    @State private var showingManualOpenHint = false
 
     var body: some View {
         NavigationStack {
@@ -26,23 +28,33 @@ struct HomeView: View {
                     }
                 }
                 Section("热水") {
-                    if quzhi.isLoggedIn {
-                        LabeledContent("趣智余额", value: quzhi.balanceYuan.map { String(format: "¥%.2f", $0) } ?? "—")
-                        if quzhi.isWaterRunning {
-                            Label("用水进行中", systemImage: "drop.fill")
-                                .foregroundStyle(.blue)
+                    NavigationLink {
+                        WaterView()
+                    } label: {
+                        if quzhi.isLoggedIn {
+                            LabeledContent(
+                                "宿舍热水",
+                                value: quzhi.isWaterRunning
+                                    ? "用水进行中"
+                                    : (quzhi.balanceYuan.map { String(format: "¥%.2f", $0) } ?? "—")
+                            )
+                        } else {
+                            Label("宿舍热水", systemImage: "drop")
                         }
-                    } else {
-                        Label("登录趣智校园后显示", systemImage: "drop")
-                            .foregroundStyle(.secondary)
                     }
                 }
                 Section("校园卡") {
-                    if let balance = snapshot.ecardBalance {
-                        LabeledContent("校园卡余额", value: "¥\(balance)")
-                    } else {
-                        Label("导入令牌后显示余额", systemImage: "creditcard")
-                            .foregroundStyle(.secondary)
+                    Button {
+                        EcardMiniProgram.open(path: EcardMiniProgram.campusCodePath) { success in
+                            if !success { showingManualOpenHint = true }
+                        }
+                    } label: {
+                        Label("校园码", systemImage: "qrcode")
+                    }
+                    NavigationLink {
+                        EcardView()
+                    } label: {
+                        Label("科港 ecard", systemImage: "creditcard")
                     }
                 }
             }
@@ -52,6 +64,14 @@ struct HomeView: View {
                 snapshot = WidgetSharedStore.read()
             }
             .onAppear { snapshot = WidgetSharedStore.read() }
+            .alert("无法打开微信", isPresented: $showingManualOpenHint) {
+                Button("复制小程序名称") {
+                    UIPasteboard.general.string = EcardMiniProgram.displayName
+                }
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("请手动打开微信，搜索「\(EcardMiniProgram.displayName)」小程序。")
+            }
         }
     }
 }

@@ -17,8 +17,9 @@ enum ServiceError: LocalizedError {
             return "\(what)尚未接入"
         case .notLoggedIn:
             return "未登录或登录已失效，请重新登录"
-        case .transport:
-            return "网络连接失败，请检查网络"
+        case .transport(let detail):
+            // 保留具体原因（域名、状态码等），只报「网络失败」无法定位。
+            return detail.isEmpty ? "网络连接失败，请检查网络" : detail
         case .business(_, let message):
             return message
         }

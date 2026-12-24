@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 热水页（趣智校园）：登录、余额、设备、开水/关水、账单、洗澡码。
-/// 供 LifeView 引用（父级整合：NavigationLink 或直接嵌入）。
+/// 热水 Tab 与首页 NavigationLink 共用。
 /// 本视图不自带 NavigationStack，假定外层已有。
 /// 配色用系统语义色 + systemBlue，内容层 List 标准材质，
 /// 玻璃只在控制层（工具栏/按钮系统样式）。

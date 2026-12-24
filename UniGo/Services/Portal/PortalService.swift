@@ -89,7 +89,7 @@ final class ZhengfangPortalService: PortalService {
             }
         }
 
-        var lastAddressError: Error?
+        var attempts: [String] = []
         for base in bases {
             do {
                 let courses = try await fetchSchedule(term: term, base: base)
@@ -99,15 +99,20 @@ final class ZhengfangPortalService: PortalService {
                 switch error {
                 case .notLoggedIn:
                     throw error
-                case .transport:
-                    lastAddressError = error
+                case .transport(let detail):
+                    attempts.append("\(base)：\(detail)")
                     continue
                 default:
                     throw error
                 }
             }
         }
-        throw lastAddressError ?? ServiceError.transport("教务系统暂时无法访问")
+        // 全部候选失败时把每个地址的失败原因一并报出，便于定位
+        // 是域名不通、证书问题还是接口路径不对；重试走课表页「重试」。
+        throw ServiceError.transport(
+            "课表同步失败，已尝试 \(attempts.count) 个教务地址。\n"
+                + attempts.joined(separator: "\n")
+        )
     }
 
     func logout() {
@@ -228,8 +233,32 @@ final class ZhengfangPortalService: PortalService {
             return (data, http)
         } catch let error as ServiceError {
             throw error
+        } catch let error as URLError {
+            throw ServiceError.transport(Self.describe(error, host: request.url?.host))
         } catch {
             throw ServiceError.transport(error.localizedDescription)
+        }
+    }
+
+    /// URLError 转可定位的中文原因，带域名。
+    private static func describe(_ error: URLError, host: String?) -> String {
+        let target = host ?? "教务系统"
+        switch error.code {
+        case .cannotFindHost, .dnsLookupFailed:
+            return "\(target) 域名无法解析"
+        case .cannotConnectToHost:
+            return "无法连接 \(target)"
+        case .timedOut:
+            return "连接 \(target) 超时"
+        case .secureConnectionFailed, .serverCertificateUntrusted,
+             .serverCertificateHasBadDate, .serverCertificateNotYetValid:
+            return "\(target) 证书校验失败"
+        case .notConnectedToInternet, .networkConnectionLost:
+            return "网络未连接"
+        case .appTransportSecurityRequiresSecureConnection:
+            return "\(target) 只支持 http，被系统安全策略拦截"
+        default:
+            return "\(target)：\(error.localizedDescription)"
         }
     }
 

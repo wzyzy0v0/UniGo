@@ -5,30 +5,40 @@ import os
 
 /// 跳转科港 ecard 微信小程序（定版主路径：充值、付款日常走小程序）。
 ///
-/// 使用微信明文 URL Scheme 拉起小程序：
-/// weixin://dl/business/?appid=APPID&path=PATH&env_version=release
-/// path 为必填项，缺失时微信显示「当前页面无法访问」。
-/// 明文 Scheme 需小程序主体在公众平台声明「明文 Scheme 拉起此小程序」；
-/// 未声明时微信同样显示无法访问，UI 保留复制名称手动搜索入口。
+/// 拉起小程序优先用用户提供的小程序分享链接（#小程序:// 形式），
+/// 其路径段即加密 URL Scheme 的 ticket：
+/// weixin://dl/business/?t=TICKET
+/// 兜底明文 URL Scheme（appid + path，path 必填，缺失时微信显示
+/// 「当前页面无法访问」；明文 Scheme 需小程序主体在公众平台声明）。
 /// 不依赖 Universal Link 与关联域名，侧载重签改 bundle id 不受影响。
+/// ticket 不写日志。
 enum EcardMiniProgram {
     /// 科港 ecard 小程序 AppID（逆向文档样本）。
     static let appId = "wx7f2ccbf6c76408c1"
     static let displayName = "科港 ecard"
+    /// 用户提供的小程序分享链接路径段（加密 Scheme ticket）。
+    static let shareTicket = "SJegZsrIctlElkz"
 
     private static let log = Logger(subsystem: "com.wzyzy0v0.unigo", category: "ecard")
 
     /// 小程序入口页（app-config.json 的 entryPagePath）。
     static let entryPath = "pages/index/index"
+    /// 校园码二维码页（funcPart 的 qrcodeFD 入口，解包代码 path 字段；
+    /// pages/codefd/offline 为双离线码，pages/payCode/payCode 为支付码）。
+    static let campusCodePath = "pages/codefd/codefd"
 
     /// 尝试打开小程序；completion(true) 只表示微信被拉起，
     /// 是否直达科港 ecard 待真机验证。false 时 UI 应提示手动打开。
     @MainActor
-    static func open(completion: @escaping (Bool) -> Void) {
-        let path = entryPath.addingPercentEncoding(
+    static func open(
+        path targetPath: String = entryPath,
+        completion: @escaping (Bool) -> Void
+    ) {
+        let path = targetPath.addingPercentEncoding(
             withAllowedCharacters: .alphanumerics
-        ) ?? entryPath
+        ) ?? targetPath
         let candidates = [
+            "weixin://dl/business/?t=\(shareTicket)",
             "weixin://dl/business/?appid=\(appId)&path=\(path)&env_version=release",
             "weixin://",
         ]

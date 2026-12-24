@@ -22,25 +22,18 @@ struct ProfileView: View {
                             Label("信息门户", systemImage: "building.columns")
                         }
                     }
-                    NavigationLink {
-                        WaterView()
+                    // 热水与校园卡的功能入口只在「生活」页，这里只显示账号状态。
+                    LabeledContent {
+                        Text(quzhi.isLoggedIn ? quzhi.maskedTelephone : "未登录")
+                            .foregroundStyle(.secondary)
                     } label: {
-                        LabeledContent {
-                            Text(quzhi.isLoggedIn ? quzhi.maskedTelephone : "未登录")
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Label("趣智校园", systemImage: "drop")
-                        }
+                        Label("趣智校园", systemImage: "drop")
                     }
-                    NavigationLink {
-                        EcardView()
+                    LabeledContent {
+                        Text(ecardHasToken ? "令牌有效" : "未导入")
+                            .foregroundStyle(.secondary)
                     } label: {
-                        LabeledContent {
-                            Text(ecardHasToken ? "令牌有效" : "未导入")
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Label("科港 ecard", systemImage: "creditcard")
-                        }
+                        Label("科港 ecard", systemImage: "creditcard")
                     }
                 }
                 Section("设置") {
