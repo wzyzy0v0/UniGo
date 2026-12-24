@@ -68,6 +68,12 @@ jobs:
           test -f "$EXT/UniGoWidgets"
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist")" = "com.apple.widgetkit-extension"
 
+          # 图标必须进包：Assets.car 存在且 Info.plist 带 CFBundleIcons，
+          # 缺任一则桌面与 SideStore 列表无图标（2026-12-24 真机实测）。
+          test -f "$APP/Assets.car"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$APP/Info.plist" > /dev/null
+          ls "$APP" | grep -i appicon || true
+
           # Archive 关闭了签名：仅生成 entitlements 文件并不会把 App Group
           # 写进二进制。给 SideStore 保留可读取的权限声明，安装时仍须
           # 用户账号重新签名。先签扩展，再签宿主；这不是开发者证书签名。

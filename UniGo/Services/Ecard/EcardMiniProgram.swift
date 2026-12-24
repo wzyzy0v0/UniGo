@@ -5,12 +5,12 @@ import os
 
 /// 跳转科港 ecard 微信小程序（定版主路径：充值、付款日常走小程序）。
 ///
-/// iOS 拉起指定小程序的公开方式只有微信开放平台 OpenSDK
-/// （WXLaunchMiniProgramReq，需本 App 在开放平台注册），UniGo 未接入。
-/// 这里尝试 weixin:// URL scheme 直达，失败则提示手动打开；
-/// scheme 是否直达科港 ecard 待真机验证，不宣称已打通。
-/// 集成提醒：若改用 canOpenURL 预检，需在 Info.plist 的
-/// LSApplicationQueriesSchemes 中声明 weixin（project.yml 维护，本模块不改）。
+/// 使用微信明文 URL Scheme 拉起小程序：
+/// weixin://dl/business/?appid=APPID&path=PATH&env_version=release
+/// path 为必填项，缺失时微信显示「当前页面无法访问」。
+/// 明文 Scheme 需小程序主体在公众平台声明「明文 Scheme 拉起此小程序」；
+/// 未声明时微信同样显示无法访问，UI 保留复制名称手动搜索入口。
+/// 不依赖 Universal Link 与关联域名，侧载重签改 bundle id 不受影响。
 enum EcardMiniProgram {
     /// 科港 ecard 小程序 AppID（逆向文档样本）。
     static let appId = "wx7f2ccbf6c76408c1"
@@ -18,12 +18,18 @@ enum EcardMiniProgram {
 
     private static let log = Logger(subsystem: "com.wzyzy0v0.unigo", category: "ecard")
 
+    /// 小程序入口页（app-config.json 的 entryPagePath）。
+    static let entryPath = "pages/index/index"
+
     /// 尝试打开小程序；completion(true) 只表示微信被拉起，
     /// 是否直达科港 ecard 待真机验证。false 时 UI 应提示手动打开。
     @MainActor
     static func open(completion: @escaping (Bool) -> Void) {
+        let path = entryPath.addingPercentEncoding(
+            withAllowedCharacters: .alphanumerics
+        ) ?? entryPath
         let candidates = [
-            "weixin://dl/business/?appid=\(appId)",
+            "weixin://dl/business/?appid=\(appId)&path=\(path)&env_version=release",
             "weixin://",
         ]
         openNext(candidates[...], completion: completion)
