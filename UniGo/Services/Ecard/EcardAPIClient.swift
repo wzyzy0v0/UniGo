@@ -9,7 +9,7 @@ import os
 /// 另加小程序 UA 与 Referer，缺失时网关返回 HTTP 403（实测）。
 /// 响应外壳 { retcode, retmsg, data }；retcode=8 或 HTTP 403 清令牌，
 /// 502/503/504 按网络错误处理。日志只记路径与状态码，
-/// 令牌、付款码、privateKey 永不进日志。
+/// 令牌、校园码、privateKey 永不进日志。
 struct EcardAPIClient {
     private static let log = Logger(subsystem: "com.wzyzy0v0.unigo", category: "ecard")
 
@@ -51,8 +51,21 @@ struct EcardAPIClient {
             balance: balance,
             subsidyBalance: EcardJSON.yuanFromFen(payload, "subsidybal"),
             cardStatus: EcardJSON.string(payload, "cardstatus"),
-            expireDate: EcardJSON.string(payload, "expiredate")
+            expireDate: EcardJSON.string(payload, "expiredate"),
+            name: EcardJSON.string(payload, "name"),
+            stuempno: EcardJSON.string(payload, "stuempno")
         )
+    }
+
+    /// 证件照（/miniprogram/getphoto，data.photo 为 base64）。
+    /// 只在内存持有展示，不落盘、不进日志。
+    func fetchPhoto() async throws -> Data? {
+        let payload = try await post("/miniprogram/getphoto", body: [:])
+        guard var raw = EcardJSON.string(payload, "photo"), !raw.isEmpty else { return nil }
+        if let comma = raw.firstIndex(of: ","), raw.hasPrefix("data:") {
+            raw = String(raw[raw.index(after: comma)...])
+        }
+        return Data(base64Encoded: raw)
     }
 
     /// 账单：金额为元，paytime 为 yyyyMMddHHmmss。
@@ -97,7 +110,7 @@ struct EcardAPIClient {
         )
     }
 
-    /// 服务端付款码字符串（/miniprogram/offline，60 秒刷新）。
+    /// 服务端校园码字符串（/miniprogram/offline，60 秒刷新）。
     /// 码内容只在内存中短时持有，不缓存、不落盘、不进日志。
     /// onlinecode（认证码）与 qrcodeOnecode 的码型选择细节未确认，本版不接。
     func fetchPaymentCode() async throws -> String {
@@ -108,7 +121,7 @@ struct EcardAPIClient {
         return code
     }
 
-    /// 付款码消费通知轮询（小程序为 1 秒轮询）。
+    /// 校园码消费通知轮询（小程序为 1 秒轮询）。
     /// notifyStatus 的取值语义未实测，只透传原文，
     /// 是否已消费以 notifyContent 非空为提示信号，不编造状态码含义。
     func queryPaymentNotify(code: String) async throws -> (status: String?, content: String?) {

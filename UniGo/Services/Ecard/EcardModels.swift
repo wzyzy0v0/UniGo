@@ -17,6 +17,15 @@ struct EcardAccount: Equatable {
     var cardStatus: String?
     /// 卡有效期原文（服务端格式，未做解析）
     var expireDate: String?
+    /// 姓名（accountinfo.name，校园码页展示）
+    var name: String?
+    /// 学号（accountinfo.stuempno，展示时打码）
+    var stuempno: String?
+
+    var maskedStuempno: String? {
+        guard let stuempno, stuempno.count > 4 else { return stuempno }
+        return String(stuempno.prefix(2)) + "****" + String(stuempno.suffix(2))
+    }
 }
 
 /// 一条账单（/miniprogram/getbilldata 的 data.list 条目）。

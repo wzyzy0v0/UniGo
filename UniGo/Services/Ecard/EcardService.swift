@@ -6,14 +6,14 @@ import os
 /// 张家港校区校园卡与镇江不互通，独立走微信小程序「科港 ecard」
 /// （AppID wx7f2ccbf6c76408c1，新中新体系，接口 ykt.justsit.edu.cn）。
 /// 登录只有 wx.login 换 JWT（TTL 7200 秒、无续期），UniGo 不做登录：
-/// 粘贴导入令牌后 2 小时窗口内查余额、账单与服务端付款码，
+/// 粘贴导入令牌后 2 小时窗口内查余额、账单与服务端校园码，
 /// 到期或 retcode=8 / HTTP 403 清除并提示重新导入。
 /// 充值不做（支付绑微信支付，独立 App 无通道），
-/// 离线付款码不做（WASM 算法未还原）；日常充值、付款走小程序跳转。
+/// 离线校园码不做（WASM 算法未还原）；日常充值、付款走小程序跳转。
 ///
 /// 本类是 EcardView 的状态层：令牌倒计时、余额/账单加载与分页、
-/// 付款码 60 秒刷新与消费通知轮询、余额快照写小组件。
-/// 付款码按支付凭证规格：Face ID 验证后才请求并显示，
+/// 校园码 60 秒刷新与消费通知轮询、余额快照写小组件。
+/// 校园码为身份核验码，不加支付式验证，
 /// 切后台立即失效，不缓存、不落盘、不进日志。
 @MainActor
 final class EcardStore: ObservableObject {
@@ -41,10 +41,11 @@ final class EcardStore: ObservableObject {
 
     var hasMoreBills: Bool { billPageNo > 0 && billPageNo < billTotalPage }
 
-    // MARK: 付款码（仅内存，切后台失效）
+    // MARK: 校园码（仅内存，切后台失效）
 
     @Published private(set) var paymentCode: String?
-    /// 当前付款码剩余秒数（60 秒刷新周期）
+    @Published private(set) var photoData: Data?
+    /// 当前校园码剩余秒数（60 秒刷新周期）
     @Published private(set) var paymentCodeRemaining = 0
     @Published private(set) var paymentNotifyMessage: String?
     @Published private(set) var isPaymentLoading = false
@@ -149,6 +150,7 @@ final class EcardStore: ObservableObject {
         defer { isLoading = false }
         do {
             account = try await client.fetchAccount()
+            photoData = try? await client.fetchPhoto()
             writeWidgetSnapshot(balance: account?.balance)
             try await loadBills(pageNo: 1, replace: true)
             errorMessage = nil
@@ -198,19 +200,13 @@ final class EcardStore: ObservableObject {
         billTotalPage = page.totalPage
     }
 
-    // MARK: - 付款码
+    // MARK: - 校园码
 
-    /// Face ID（或设备密码）验证通过后才请求并显示付款码。
+    /// 请求并显示校园码（/miniprogram/offline 一码通）。
     /// 返回是否已进入显示状态。
     func startPaymentCode() async -> Bool {
         guard hasToken else {
             errorMessage = "请先导入令牌"
-            return false
-        }
-        let verified = await EcardBiometricGate.authenticate(
-            reason: "验证身份后显示校园卡付款码")
-        guard verified else {
-            errorMessage = "身份验证未通过，付款码未显示"
             return false
         }
         paymentNotifyMessage = nil
@@ -230,7 +226,7 @@ final class EcardStore: ObservableObject {
         }
     }
 
-    /// 立即失效付款码：关页面、切后台、令牌清除时调用。
+    /// 立即失效校园码：关页面、切后台、令牌清除时调用。
     func stopPaymentCode() {
         paymentTask?.cancel()
         paymentTask = nil

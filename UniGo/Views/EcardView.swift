@@ -6,8 +6,8 @@ import UIKit
 /// 校园卡（科港 ecard）：跳转小程序为主 + 令牌导入临时查询。
 ///
 /// 无令牌时以跳转入口与导入入口为主；有令牌（2 小时窗口）显示
-/// 余额、账单、服务端付款码与令牌剩余时间。
-/// 充值不做（支付绑微信），离线付款码不做。
+/// 余额、账单、服务端校园码与令牌剩余时间。
+/// 充值不做（支付绑微信），离线校园码不做。
 /// 供首页以 NavigationLink 推入，本页不自带 NavigationStack。
 struct EcardView: View {
     @StateObject private var store = EcardStore()
@@ -45,7 +45,7 @@ struct EcardView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
-                // 切后台付款码立即失效，回来需重新验证。
+                // 切后台校园码立即失效，回来需重新验证。
                 store.stopPaymentCode()
                 showingPaymentCode = false
             }
@@ -105,7 +105,7 @@ struct EcardView: View {
             Button {
                 showingImport = true
             } label: {
-                Label("导入令牌查余额 / 账单 / 付款码", systemImage: "key")
+                Label("导入令牌查余额 / 账单 / 校园码", systemImage: "key")
             }
         }
     }
@@ -149,7 +149,7 @@ struct EcardView: View {
     }
 
     private var paymentSection: some View {
-        Section("付款码") {
+        Section("校园码") {
             Button {
                 Task {
                     if await store.startPaymentCode() {
@@ -157,7 +157,7 @@ struct EcardView: View {
                     }
                 }
             } label: {
-                Label("显示付款码（需验证身份）", systemImage: "qrcode")
+                Label("显示校园码", systemImage: "qrcode")
             }
         }
     }
@@ -257,7 +257,7 @@ struct EcardView: View {
 
     private func handleFuncItem(_ item: EcardFuncItem) {
         if item.isInApp {
-            // 校园码：有令牌走 App 内付款码，无令牌先导入。
+            // 校园码：有令牌走 App 内校园码，无令牌先导入。
             if store.hasToken {
                 Task {
                     if await store.startPaymentCode() {
@@ -329,7 +329,7 @@ private struct EcardImportView: View {
     }
 }
 
-// MARK: - 付款码（Face ID 后显示，60 秒刷新，切后台失效）
+// MARK: - 校园码（证件照+姓名+学号打码+实时时间+二维码，60 秒刷新，切后台失效）
 
 private struct EcardPaymentCodeView: View {
     @ObservedObject var store: EcardStore
@@ -339,7 +339,39 @@ private struct EcardPaymentCodeView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
+            VStack(spacing: 16) {
+                HStack(spacing: 12) {
+                    if let data = store.photoData, let photo = UIImage(data: data) {
+                        Image(uiImage: photo)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 56, height: 72)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        Image(systemName: "person.crop.rectangle")
+                            .font(.system(size: 40))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, height: 72)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(store.account?.name ?? "—")
+                            .font(.headline)
+                        if let masked = store.account?.maskedStuempno {
+                            Text(masked)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text(context.date, format: .dateTime.year().month().day()
+                                .hour().minute().second())
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    Spacer()
+                }
                 if let code = store.paymentCode {
                     if let qrImage = EcardCodeImage.qrCode(code) {
                         Image(uiImage: qrImage)
@@ -351,33 +383,27 @@ private struct EcardPaymentCodeView: View {
                             .background(Color.white)
                             .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
-                    if let barcodeImage = EcardCodeImage.barcode(code) {
-                        Image(uiImage: barcodeImage)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: 300, maxHeight: 80)
-                            .padding(12)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
+                    Text("请将二维码对准扫描设备")
+                        .foregroundStyle(.secondary)
                     Text("\(store.paymentCodeRemaining) 秒后自动刷新")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                     if let message = store.paymentNotifyMessage {
-                        Text(message)
-                            .foregroundStyle(Color.green)
+                        Text(message).foregroundStyle(Color.green)
                     }
-                    Button("立即刷新") {
-                        store.refreshPaymentCodeNow()
-                    }
+                    Button("立即刷新") { store.refreshPaymentCodeNow() }
                 } else if store.isPaymentLoading {
-                    ProgressView("正在获取付款码")
+                    ProgressView("正在获取校园码")
                 } else {
-                    Text("付款码已失效，请关闭后重新验证")
+                    Text("校园码已失效，请关闭后重新打开")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if let account = store.account {
+                    LabeledContent("账户余额", value: "¥\(EcardFormat.yuan(account.balance))")
+                        .font(.headline)
+                }
             }
             .padding()
             .navigationTitle("校园码")
