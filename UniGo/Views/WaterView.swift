@@ -337,8 +337,8 @@ private struct WaterHomeView: View {
             ForEach(service.scanner.waterMeters) { found in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(found.name)
-                        Text(found.parsedSnCode.map { "设备号 \($0)" } ?? "信号 \(found.rssi)")
+                        Text(service.nearbyDisplayName(found))
+                        Text(found.parsedSnCode.map { "设备号 \($0) · 信号 \(found.rssi)" } ?? "信号 \(found.rssi)")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Spacer()

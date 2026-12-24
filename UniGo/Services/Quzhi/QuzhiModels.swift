@@ -50,7 +50,11 @@ struct EmptyData: Decodable {
 }
 
 /// 服务端数字字段有的给数字、有的给字符串，统一宽松读取。
-struct AnyNumber: Decodable, Equatable {
+struct AnyNumber: Codable, Equatable {
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
     let value: Double?
 
     init(from decoder: Decoder) throws {
@@ -113,7 +117,7 @@ struct QuzhiSession: Equatable {
 // MARK: - 设备
 
 /// `/device/info/mac` 台账。字段一律可选：不同项目返回集合不同。
-struct QuzhiDevice: Decodable, Identifiable, Equatable {
+struct QuzhiDevice: Codable, Identifiable, Equatable {
     var deviceId: Int?
     var deviceName: String?
     var deviceDesc: String?

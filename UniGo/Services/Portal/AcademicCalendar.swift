@@ -13,53 +13,42 @@ import Foundation
 enum PortalConfig {
     static let casHost = "ids2.just.edu.cn"
     static let portalHost = "my.just.edu.cn"
-    /// 学校 WebVPN 网关（Pulse Secure / Dana）：张家港校区教务
-    /// 必须经 WebVPN 访问（2026-12-24 用户真机确认）。
-    static let webVPNHost = "vpn.just.edu.cn"
+    /// 学校 WebVPN（恩联 enlink 体系，2026-12-24 浏览器实测）：
+    /// 教务页「VPN链接」指向 ids.v.just.edu.cn，与官网 vpn2.just.edu.cn
+    /// 同一套，最终落 client.v.just.edu.cn 统一身份认证页。
+    /// 门户登录态不等于 WebVPN 登录态，需单独认证一次。
+    static let webVPNEntryHost = "ids.v.just.edu.cn"
+    static let webVPNGatewayHost = "client.v.just.edu.cn"
     static let academicHost = "jwxt.just.edu.cn"
 
-    /// 官方 CAS 登录页（不带 service 参数，登录后由容器跳转门户建立会话）。
-    static var casLoginURL: URL {
-        URL(string: "https://\(casHost)/cas/login")!
-    }
-
-    static var portalURL: URL {
-        URL(string: "https://\(portalHost)/")!
-    }
-
-    /// 官方 WebVPN 登录页，用户在页面内自己输入账号密码。
+    /// 官方 WebVPN 登录入口，用户在页面内完成统一身份认证。
     static var webVPNLoginURL: URL {
-        URL(string: "https://\(webVPNHost)/dana-na/auth/url_default/welcome.cgi")!
+        URL(string: "https://\(webVPNEntryHost)/")!
     }
 
-    /// 把校内地址改写为 WebVPN 的 DanaInfo 形式：
-    /// http://jwxt.just.edu.cn/jwglxt/kbcx/x.html?gnmkdm=N2151
-    /// → https://vpn.just.edu.cn/jwglxt/kbcx/,DanaInfo=jwxt.just.edu.cn+x.html?gnmkdm=N2151
-    /// https 目标在 DanaInfo 后加 ,SSL。改写规则参考
-    /// Koswu/justvpn 的 encode_url（MIT，只读参考，未抄代码）。
-    static func webVPNURL(for target: URL) -> URL? {
-        guard let host = target.host else { return nil }
-        if host == webVPNHost { return target }
-        var path = target.path.isEmpty ? "/" : target.path
-        let filename: String
-        if path.hasSuffix("/") {
-            filename = ""
-        } else {
-            filename = (path as NSString).lastPathComponent
-            path = (path as NSString).deletingLastPathComponent
-            if !path.hasSuffix("/") { path += "/" }
+    /// 登录容器打开教务时捕获的 WebVPN 改写基址
+    /// （形如 https://client.v.just.edu.cn/http/webvpn<编码段>/jwglxt）。
+    /// 编码段由网关生成、无法自行构造，只能捕获后复用；待真机实测。
+    static let webVPNAcademicBaseKey = "portal.webvpnAcademicBase"
+    static var webVPNAcademicBase: String? {
+        get { UserDefaults.standard.string(forKey: webVPNAcademicBaseKey) }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: webVPNAcademicBaseKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: webVPNAcademicBaseKey)
+            }
         }
-        let sslFlag = target.scheme?.lowercased() == "https" ? ",SSL" : ""
-        var rewritten = "https://\(webVPNHost)\(path),DanaInfo=\(host)\(sslFlag)+\(filename)"
-        if let query = target.query, !query.isEmpty {
-            rewritten += "?\(query)"
-        }
-        return URL(string: rewritten)
     }
 
-    /// WebVPN 改写后的教务首页，登录容器用它建立教务会话。
-    static var webVPNAcademicURL: URL {
-        webVPNURL(for: URL(string: "http://\(academicHost)/jwglxt/")!)!
+    /// 从 WebVPN 改写 URL 里截出到 /jwglxt 为止的基址并缓存。
+    @discardableResult
+    static func captureWebVPNAcademicBase(from urlString: String) -> String? {
+        guard urlString.contains(webVPNGatewayHost),
+              let range = urlString.range(of: "/jwglxt") else { return nil }
+        let base = String(urlString[..<range.upperBound])
+        webVPNAcademicBase = base
+        return base
     }
 
     /// 教务地址手动覆盖（UserDefaults），如 https://jwglxt.example.edu.cn/jwglxt

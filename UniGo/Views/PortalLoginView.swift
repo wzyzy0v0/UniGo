@@ -4,9 +4,10 @@ import WebKit
 /// 学校官方 WebVPN 登录容器。
 ///
 /// 张家港校区教务必须经 WebVPN 访问（2026-12-24 用户确认），
-/// 容器先打开官方 WebVPN 登录页（vpn.just.edu.cn），用户在页面内
-/// 自己输入账密；登录后自动打开 WebVPN 改写的教务首页，
-/// 中途若跳统一身份认证页，继续在同一容器内完成登录。
+/// 容器打开官方 WebVPN 入口（ids.v.just.edu.cn，教务页「VPN链接」
+/// 同款），用户完成统一身份认证；门户登录态不等于 WebVPN 登录态，
+/// 需单独登录一次。登录后在页面里打开教务系统，容器捕获改写
+/// 后的教务地址供原生查询复用。
 /// App 不注入脚本、不读取表单、不接触密码。完成后提取
 /// *.just.edu.cn 的会话 Cookie 存 Keychain，供原生请求复用。
 ///
@@ -174,40 +175,21 @@ private struct PortalWebView: UIViewRepresentable {
         private func evaluate(url: URL) {
             guard let host = url.host?.lowercased() else { return }
 
-            // WebVPN 网关：登录页停留等待用户输入；离开登录路径
-            // （进入 /dana/home 等）视为 WebVPN 登录成功，随即打开
-            // 改写后的教务首页，顺带完成统一身份认证。
-            if host == PortalConfig.webVPNHost {
-                let path = url.path.lowercased()
-                if path.contains("/dana-na/auth/") { return }
-                if !didOpenAcademic {
-                    didOpenAcademic = true
-                    webView?.load(URLRequest(url: PortalConfig.webVPNAcademicURL))
-                } else if path.contains("danainfo=") || url.absoluteString.lowercased().contains("danainfo=") {
+            // WebVPN 网关（client.v.just.edu.cn）：统一身份认证页
+            // 停留等待用户登录；登录后引导在页面里打开教务系统，
+            // 打开后 URL 含 /jwglxt 时捕获改写基址并完成。
+            if host == PortalConfig.webVPNGatewayHost
+                || host == PortalConfig.webVPNEntryHost {
+                if PortalConfig.captureWebVPNAcademicBase(
+                    from: url.absoluteString) != nil {
                     Task { @MainActor in
-                        let count = await PortalSessionStore.harvestFromWebView()
-                        if count > 0 { self.succeed() }
+                        _ = await PortalSessionStore.harvestFromWebView()
+                        self.succeed()
                     }
+                    return
                 }
-                return
-            }
-
-            if host == PortalConfig.casHost {
-                // 仍在 CAS：登录页本身不处理；离开登录路径（如成功页）
-                // 且已有 TGC Cookie 时，跳转门户建立门户会话。
-                let path = url.path.lowercased()
-                guard !path.contains("/cas/login"), !didRedirectToPortal else { return }
-                Task { @MainActor in
-                    let cookies = await PortalSessionStore.webViewCookies()
-                    let hasTicketGranting = cookies.contains {
-                        PortalSessionStore.isSchoolDomain($0.domain)
-                            && ($0.name.uppercased().contains("TGC")
-                                || $0.name.uppercased().contains("CASTGC"))
-                    }
-                    if hasTicketGranting {
-                        self.didRedirectToPortal = true
-                        self.webView?.load(URLRequest(url: PortalConfig.portalURL))
-                    }
+                if !url.path.lowercased().contains("/cas/login") {
+                    onHint("WebVPN 已登录，请在页面里打开「教务系统」一次")
                 }
                 return
             }

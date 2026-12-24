@@ -65,6 +65,10 @@ final class QuzhiService: ObservableObject {
             elapsedSeconds = order.elapsedSeconds
         }
         scanner.activeSession = ble
+        loadNearbyNameCache()
+        scanner.onDiscoveredSn = { [weak self] sn in
+            Task { @MainActor in self?.resolveNearbyName(snCode: sn) }
+        }
         scannerCancellable = scanner.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -288,6 +292,7 @@ final class QuzhiService: ObservableObject {
         let resp = try api.decode(QuzhiDevice.self, from: data, path: "deviceInfo")
         guard let info = resp.data else { throw QuzhiError.transport("设备不存在或无权访问") }
         deviceInfos[info.sn.isEmpty ? sn : info.sn] = info
+        persistNearbyNameCache()
         return info
     }
 
@@ -322,7 +327,55 @@ final class QuzhiService: ObservableObject {
         return resp?.deviceInUse
     }
 
-    func scanNearby() { scanner.start() }
+    func scanNearby() {
+        scanner.start()
+        // 已缓存房间名的先展示，不闪回广播名；未缓存的逐台补查。
+        for found in scanner.waterMeters {
+            if let sn = found.parsedSnCode { resolveNearbyName(snCode: sn) }
+        }
+    }
+
+    /// 附近水表房间名缓存（snCode → 台账），持久化避免重扫闪回广播名。
+    private static let nearbyNameCacheKey = "quzhi.nearbyDeviceNames"
+    private var resolvingNearby: Set<String> = []
+
+    private func loadNearbyNameCache() {
+        guard let data = UserDefaults.standard.data(forKey: Self.nearbyNameCacheKey),
+              let cache = try? JSONDecoder().decode([String: QuzhiDevice].self, from: data)
+        else { return }
+        deviceInfos.merge(cache) { _, new in new }
+    }
+
+    private func persistNearbyNameCache() {
+        let cache = deviceInfos.filter { !$0.value.displayName.isEmpty }
+        if let data = try? JSONEncoder().encode(cache) {
+            UserDefaults.standard.set(data, forKey: Self.nearbyNameCacheKey)
+        }
+    }
+
+    /// 扫到附近水表后查台账补房间名与通信类型；查不到回退广播名。
+    func resolveNearbyName(snCode: String) {
+        guard isLoggedIn, deviceInfos[snCode] == nil,
+              !resolvingNearby.contains(snCode) else { return }
+        resolvingNearby.insert(snCode)
+        Task { @MainActor in
+            defer { resolvingNearby.remove(snCode) }
+            if (try? await fetchDeviceInfo(snCode: snCode)) != nil {
+                persistNearbyNameCache()
+            }
+        }
+    }
+
+    /// 附近列表主标题：房间名优先，查不到才显示广播名。
+    func nearbyDisplayName(_ found: DiscoveredPeripheral) -> String {
+        if let sn = found.parsedSnCode,
+           let name = deviceInfos[sn]?.deviceName?
+               .trimmingCharacters(in: .whitespaces),
+           !name.isEmpty {
+            return name
+        }
+        return found.name
+    }
     func stopScan() { scanner.stop() }
 
     /// 把扫描到的附近水表加为常用设备。

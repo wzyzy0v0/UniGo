@@ -45,6 +45,8 @@ final class BleScanner: NSObject, ObservableObject {
 
     /// 业务会话（连接事件转发给它）。
     weak var activeSession: BleSession?
+    /// 扫到新水表时回调 snCode，供上层查台账补房间名。
+    var onDiscoveredSn: ((String) -> Void)?
     var manager: CBCentralManager? { central }
 
     /// 附近水表（已过滤无关外设），扫描中原位更新、结束时按信号排序。
@@ -192,6 +194,9 @@ extension BleScanner: CBCentralManagerDelegate {
             devices[index] = item
         } else {
             devices.append(item)
+            if item.looksLikeWaterMeter, let sn = item.parsedSnCode {
+                onDiscoveredSn?(sn)
+            }
         }
     }
 }

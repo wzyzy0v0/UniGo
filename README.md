@@ -91,7 +91,6 @@ open UniGo.xcodeproj
 - [Food Truck](https://github.com/apple/sample-food-truck)、[Backyard Birds](https://github.com/apple/sample-backyard-birds) — Apple 官方示例，灵动岛与小组件参考
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) — 工程生成
 - [SideStore](https://github.com/SideStore/SideStore) — 自签安装与更新
-- [justvpn](https://github.com/Koswu/justvpn) — 学校 WebVPN 地址改写规则参考
 
 ## License
 

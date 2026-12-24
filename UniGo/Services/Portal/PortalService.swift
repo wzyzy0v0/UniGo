@@ -65,12 +65,14 @@ final class ZhengfangPortalService: PortalService {
 
     /// 一条教务访问路线：WebVPN 改写，或直连基址。
     private enum Route {
-        case webVPN
+        /// WebVPN 改写基址（登录容器里打开教务时捕获的
+        /// client.v.just.edu.cn/.../jwglxt 前缀，编码段无法自行构造）。
+        case webVPN(String)
         case direct(String)
 
         var label: String {
             switch self {
-            case .webVPN: return "WebVPN（vpn.just.edu.cn）"
+            case .webVPN: return "WebVPN（client.v.just.edu.cn）"
             case .direct(let base): return base
             }
         }
@@ -78,21 +80,14 @@ final class ZhengfangPortalService: PortalService {
         func scheduleURL(term: AcademicTerm) -> URL? {
             let path = "/kbcx/xskbcx_cxXsKb.html?gnmkdm=\(PortalConfig.scheduleGnmkdm)"
             switch self {
-            case .webVPN:
-                guard let target = URL(
-                    string: "http://\(PortalConfig.academicHost)/jwglxt\(path)"
-                ) else { return nil }
-                return PortalConfig.webVPNURL(for: target)
-            case .direct(let base):
+            case .webVPN(let base), .direct(let base):
                 return URL(string: base + path)
             }
         }
 
         var referer: String {
             switch self {
-            case .webVPN:
-                return PortalConfig.webVPNAcademicURL.absoluteString
-            case .direct(let base):
+            case .webVPN(let base), .direct(let base):
                 return base + "/"
             }
         }
@@ -110,7 +105,9 @@ final class ZhengfangPortalService: PortalService {
            let normalized = PortalConfig.normalizedJwglBase(override) {
             routes = [.direct(normalized)]
         } else {
-            routes.append(.webVPN)
+            if let captured = PortalConfig.webVPNAcademicBase {
+                routes.append(.webVPN(captured))
+            }
             if let discovered = UserDefaults.standard
                 .string(forKey: PortalConfig.jwglBaseDiscoveredKey),
                let normalized = PortalConfig.normalizedJwglBase(discovered),
@@ -147,108 +144,12 @@ final class ZhengfangPortalService: PortalService {
             }
         }
         throw ServiceError.transport(
-            "课表同步失败。张家港校区教务需经 WebVPN 访问，"
-                + "请点「重新登录」在学校 WebVPN 页登录后再同步。\n"
+            "课表同步失败。张家港校区校外访问教务需经 WebVPN，"
+                + "请点「重新登录」完成 WebVPN 统一身份认证，并在页面里打开一次教务系统后再同步。\n"
                 + attempts.joined(separator: "\n")
         )
     }
 
-    func logout()
-}
-
-struct Course: Identifiable, Codable, Equatable {
-    var id: String
-    var name: String
-    var teacher: String
-    var location: String
-    /// 星期几，1 = 周一 … 7 = 周日
-    var weekday: Int
-    /// 起止节次
-    var startPeriod: Int
-    var endPeriod: Int
-    /// 上课周次；为空表示周次文本未能解析，按每周都有处理
-    var weeks: [Int]
-    /// 周次原文，如 "1-16周"（教务返回什么就展示什么）
-    var weeksText: String?
-    var courseCode: String?
-    /// 教学班名称
-    var className: String?
-
-    func isActive(inWeek week: Int) -> Bool {
-        weeks.isEmpty || weeks.contains(week)
-    }
-
-    var periodLabel: String {
-        startPeriod == endPeriod
-            ? "第\(startPeriod)节"
-            : "第\(startPeriod)-\(endPeriod)节"
-    }
-}
-
-/// 正方 jwglxt 课表实现（接口假设见文件头注释，待实测）。
-final class ZhengfangPortalService: PortalService {
-    var isLoggedIn: Bool {
-        PortalSessionStore.hasSession
-    }
-
-    func fetchSchedule(term: String) async throws -> [Course] {
-        guard let academicTerm = AcademicTerm(parsing: term) else {
-            throw ServiceError.transport("学期格式不正确")
-        }
-        return try await fetchSchedule(term: academicTerm)
-    }
-
-    func fetchSchedule(term: AcademicTerm) async throws -> [Course] {
-        guard isLoggedIn else { throw ServiceError.notLoggedIn }
-
-        // 地址优先级：手动覆盖 > 已发现并试通的缓存 > 门户首页发现 > 候选逐个试。
-        // 只有「地址不对」类失败（连不上 / 404）才换下一个候选；
-        // 会话过期直接抛 notLoggedIn，让 UI 弹官方登录页，不盲目重试。
-        var bases: [String] = []
-        if let override = PortalConfig.jwglBaseOverride,
-           let normalized = PortalConfig.normalizedJwglBase(override) {
-            bases = [normalized]
-        } else {
-            if let discovered = UserDefaults.standard
-                .string(forKey: PortalConfig.jwglBaseDiscoveredKey),
-               let normalized = PortalConfig.normalizedJwglBase(discovered) {
-                bases.append(normalized)
-            }
-            if let fromPortal = await discoverJwglBaseFromPortal(),
-               !bases.contains(fromPortal) {
-                bases.append(fromPortal)
-            }
-            for candidate in PortalConfig.jwglBaseCandidates
-            where !bases.contains(candidate) {
-                bases.append(candidate)
-            }
-        }
-
-        var attempts: [String] = []
-        for base in bases {
-            do {
-                let courses = try await fetchSchedule(term: term, base: base)
-                UserDefaults.standard.set(base, forKey: PortalConfig.jwglBaseDiscoveredKey)
-                return courses
-            } catch let error as ServiceError {
-                switch error {
-                case .notLoggedIn:
-                    throw error
-                case .transport(let detail):
-                    attempts.append("\(base)：\(detail)")
-                    continue
-                default:
-                    throw error
-                }
-            }
-        }
-        // 全部候选失败时把每个地址的失败原因一并报出，便于定位
-        // 是域名不通、证书问题还是接口路径不对；重试走课表页「重试」。
-        throw ServiceError.transport(
-            "课表同步失败，已尝试 \(attempts.count) 个教务地址。\n"
-                + attempts.joined(separator: "\n")
-        )
-    }
 
     func logout() {
         PortalSessionStore.clearKeychainCookies()
@@ -264,7 +165,7 @@ final class ZhengfangPortalService: PortalService {
         // 待实测：正方常见路径与参数。
         //   POST {base}/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151
         //   body: xnm=<学年>&xqm=<学期码>&kzlx=ck
-        // WebVPN 路线把同一地址改写为 DanaInfo 形式后发出。
+        // WebVPN 路线使用登录时捕获的改写基址发出。
         guard let url = route.scheduleURL(term: term) else {
             throw ServiceError.transport("教务地址不正确")
         }
@@ -289,7 +190,7 @@ final class ZhengfangPortalService: PortalService {
         // 最终落在 ids2 域名；也可能直接返回登录页 HTML。
         if let finalURL = response.url, isLoginURL(finalURL) {
             throw ServiceError.transport(
-                finalURL.host == PortalConfig.webVPNHost
+                finalURL.host == PortalConfig.webVPNGatewayHost || finalURL.host == PortalConfig.webVPNEntryHost
                     ? "WebVPN 会话已过期，请重新登录 WebVPN"
                     : "门户会话已过期，请重新登录"
             )
@@ -310,7 +211,7 @@ final class ZhengfangPortalService: PortalService {
             // 200 但返回 HTML：多半是登录页或无权限页。
             // 含 CAS 标记按会话过期处理，否则按地址不对换候选。
             let text = String(data: data.prefix(4096), encoding: .utf8)?.lowercased() ?? ""
-            if text.contains("dana-na/auth") || text.contains("welcome.cgi") {
+            if text.contains("enlink") || text.contains("校外访问请登录") {
                 throw ServiceError.transport("WebVPN 未登录或会话已过期，请重新登录 WebVPN")
             }
             if text.contains("cas/login") || text.contains(PortalConfig.casHost) {
@@ -324,8 +225,7 @@ final class ZhengfangPortalService: PortalService {
 
     /// 从门户首页 HTML 的 href 里找教务链接，推导教务基址。
     /// 门户需登录态；拿不到或找不到都返回 nil，交给 WebVPN 与直连兜底。
-    /// 同时认 DanaInfo 改写链接（门户经 WebVPN 打开时链接会被改写），
-    /// 还原出校内主机名。待实测：门户首页链接形态未验证。
+    /// 同时认 WebVPN 改写链接并捕获改写基址。待实测：门户首页链接形态未验证。
     private func discoverJwglBaseFromPortal() async -> String? {
         var request = URLRequest(url: PortalConfig.portalURL)
         request.timeoutInterval = 15
@@ -359,14 +259,10 @@ final class ZhengfangPortalService: PortalService {
 
         for candidate in candidates {
             let decoded = candidate.replacingOccurrences(of: "&amp;", with: "&")
-            // DanaInfo 改写链接：还原校内主机，走 http 直连基址。
-            if let dana = decoded.range(of: "DanaInfo=") {
-                let rest = decoded[dana.upperBound...]
-                let host = rest.prefix { $0 != "," && $0 != "+" && $0 != "/" }
-                if host.hasSuffix(".just.edu.cn") {
-                    return PortalConfig.normalizedJwglBase("http://\(host)/jwglxt")
-                }
-                continue
+            // WebVPN 改写链接：捕获改写基址供原生查询复用。
+            if decoded.contains(PortalConfig.webVPNGatewayHost),
+               let captured = PortalConfig.captureWebVPNAcademicBase(from: decoded) {
+                return captured
             }
             if decoded.contains("://") {
                 if let base = PortalConfig.normalizedJwglBase(decoded) {
@@ -444,8 +340,8 @@ final class ZhengfangPortalService: PortalService {
         guard let host = url.host?.lowercased() else { return false }
         if host == PortalConfig.casHost { return true }
         let path = url.path.lowercased()
-        if host == PortalConfig.webVPNHost {
-            return path.contains("/dana-na/auth/")
+        if host == PortalConfig.webVPNGatewayHost || host == PortalConfig.webVPNEntryHost {
+            return path.contains("/cas/login")
         }
         return path.contains("/cas/login")
     }
