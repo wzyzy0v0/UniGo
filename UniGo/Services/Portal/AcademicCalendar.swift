@@ -21,6 +21,14 @@ enum PortalConfig {
     static let webVPNGatewayHost = "client.v.just.edu.cn"
     static let academicHost = "jwxt.just.edu.cn"
 
+    static var casLoginURL: URL {
+        URL(string: "https://\(casHost)/cas/login")!
+    }
+
+    static var portalURL: URL {
+        URL(string: "https://\(portalHost)/")!
+    }
+
     /// 官方 WebVPN 登录入口，用户在页面内完成统一身份认证。
     static var webVPNLoginURL: URL {
         URL(string: "https://\(webVPNEntryHost)/")!
