@@ -226,7 +226,7 @@ enum SchedulePageCapture {
                 return grades
             }
         }
-        return tableRows(payload).compactMap { row in
+        return tableRows(payload).compactMap { row -> Course? in
             guard let name = row.value(for: ["课程名称", "课程名", "课程"]) else { return nil }
             let score = row.value(for: ["成绩", "总评", "分数"]) ?? ""
             return GradeRecord(
@@ -253,7 +253,7 @@ enum SchedulePageCapture {
                 return exams
             }
         }
-        return tableRows(payload).compactMap { row in
+        return tableRows(payload).compactMap { row -> Course? in
             guard let name = row.value(for: ["课程名称", "课程名", "课程"]) else { return nil }
             let time = row.value(for: ["考试时间", "时间", "日期"]) ?? ""
             let dates = AcademicParsers.parseExamDates(time)
@@ -282,7 +282,7 @@ enum SchedulePageCapture {
                 return rooms
             }
         }
-        return tableRows(payload).compactMap { row in
+        return tableRows(payload).compactMap { row -> Course? in
             guard let name = row.value(for: ["教室名称", "教室", "场地名称", "场地"])
             else { return nil }
             return EmptyRoom(
@@ -375,12 +375,12 @@ enum SchedulePageCapture {
         let weekday = weekdayText.flatMap(Int.init)
             ?? weekday(fromHeader: weekdayText ?? "")
             ?? AcademicCalendar.weekday()
-        var periods = timeText.flatMap { ZhengfangScheduleParser.parsePeriodText($0) }
-        if periods == nil, let timeText {
+        var parsedPeriods = timeText.flatMap { ZhengfangScheduleParser.parsePeriodText($0) }
+        if parsedPeriods == nil, let timeText {
             // "08:00-09:40" 形态按作息表就近映射节次。
-            periods = periods(fromClockText: timeText)
+            parsedPeriods = periods(fromClockText: timeText)
         }
-        let period = periods ?? (1, 2)
+        let period = parsedPeriods ?? (1, 2)
         let weeksText = ZhengfangScheduleParser.string(row, ["zcd", "weeks", "zc"]) ?? ""
         return Course(
             id: "portal|\(name)|\(weekday)|\(period.start)-\(period.end)",
@@ -400,7 +400,7 @@ enum SchedulePageCapture {
     private static func portalCoursesFromTables(
         _ payload: PageCapturePayload
     ) -> [Course] {
-        tableRows(payload).compactMap { row in
+        tableRows(payload).compactMap { row -> Course? in
             guard let name = row.value(for: ["课程名称", "课程名", "课程"]) else { return nil }
             let time = row.value(for: ["时间", "节次", "上课时间"]) ?? ""
             let period = ZhengfangScheduleParser.parsePeriodText(time)
