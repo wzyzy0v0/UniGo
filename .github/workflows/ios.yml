@@ -24,7 +24,10 @@ jobs:
           swift --version
 
       - name: 安装 XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+          echo "/tmp/xcodegen-dist/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: 生成占位图标（正式 logo 由用户提供后替换为入库文件）
         run: |
