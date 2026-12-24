@@ -211,9 +211,9 @@ struct ScheduleView: View {
             ContentUnavailableView {
                 Label("暂无课表", systemImage: "calendar.badge.exclamationmark")
             } description: {
-                Text("登录信息门户后同步课表")
+                Text("登录学校 WebVPN 后同步课表")
             } actions: {
-                Button("登录信息门户") { showLogin = true }
+                Button("登录 WebVPN") { showLogin = true }
                     .buttonStyle(.borderedProminent)
             }
         } else {
@@ -582,10 +582,10 @@ private struct ScheduleSettingsView: View {
                 } header: {
                     Text("教务系统")
                 } footer: {
-                    Text("留空时从门户首页自动发现教务地址；同步失败时可在此填写教务系统地址，如 https://jwglxt.just.edu.cn/jwglxt。")
+                    Text("留空时优先经 WebVPN 访问教务，并从门户首页自动发现地址；填写后改走该地址直连，如 http://jwxt.just.edu.cn/jwglxt。")
                 }
 
-                Section("信息门户账号") {
+                Section("WebVPN / 门户账号") {
                     if viewModel.isLoggedIn {
                         Button("重新登录", action: onLogin)
                         Button("退出登录", role: .destructive) {
@@ -593,7 +593,7 @@ private struct ScheduleSettingsView: View {
                             dismiss()
                         }
                     } else {
-                        Button("登录信息门户", action: onLogin)
+                        Button("登录 WebVPN", action: onLogin)
                     }
                 }
             }

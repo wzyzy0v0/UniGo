@@ -1,13 +1,14 @@
 import SwiftUI
 import WebKit
 
-/// 官方 CAS 登录容器。
+/// 学校官方 WebVPN 登录容器。
 ///
-/// 在 WKWebView 里打开 https://ids2.just.edu.cn/cas/login，
-/// 用户在官方页面自己输入账密、处理验证码；App 不注入脚本、
-/// 不读取表单、不接触密码。登录成功后提取 *.just.edu.cn 的
-/// 会话 Cookie 存 Keychain，供原生请求复用（取舍见
-/// PortalSessionStore）。会话过期时由课表页再次弹出本页。
+/// 张家港校区教务必须经 WebVPN 访问（2026-12-24 用户确认），
+/// 容器先打开官方 WebVPN 登录页（vpn.just.edu.cn），用户在页面内
+/// 自己输入账密；登录后自动打开 WebVPN 改写的教务首页，
+/// 中途若跳统一身份认证页，继续在同一容器内完成登录。
+/// App 不注入脚本、不读取表单、不接触密码。完成后提取
+/// *.just.edu.cn 的会话 Cookie 存 Keychain，供原生请求复用。
 ///
 /// 成功判定（导航检测）：
 /// 1. 页面离开 CAS、落到门户或教务等学校域名 → 成功；
@@ -40,7 +41,7 @@ struct PortalLoginView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
-            .navigationTitle("信息门户登录")
+            .navigationTitle("WebVPN 登录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -56,7 +57,7 @@ struct PortalLoginView: View {
                         Text(hint)
                             .foregroundStyle(.orange)
                     }
-                    Text("在江苏科技大学官方页面登录，UniGo 不接触你的密码")
+                    Text("在江苏科技大学 WebVPN 官方页面登录，UniGo 不接触你的密码")
                         .foregroundStyle(.secondary)
                 }
                 .font(.footnote)
@@ -91,7 +92,7 @@ private struct PortalWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         context.coordinator.webView = webView
-        webView.load(URLRequest(url: PortalConfig.casLoginURL))
+        webView.load(URLRequest(url: PortalConfig.webVPNLoginURL))
         return webView
     }
 
@@ -112,6 +113,8 @@ private struct PortalWebView: UIViewRepresentable {
         private var didFinish = false
         /// 是否已因 CAS 成功页主动跳转过门户
         private var didRedirectToPortal = false
+        /// WebVPN 登录后是否已打开教务首页建立会话
+        private var didOpenAcademic = false
 
         init(
             onSuccess: @escaping () -> Void,
@@ -170,6 +173,24 @@ private struct PortalWebView: UIViewRepresentable {
 
         private func evaluate(url: URL) {
             guard let host = url.host?.lowercased() else { return }
+
+            // WebVPN 网关：登录页停留等待用户输入；离开登录路径
+            // （进入 /dana/home 等）视为 WebVPN 登录成功，随即打开
+            // 改写后的教务首页，顺带完成统一身份认证。
+            if host == PortalConfig.webVPNHost {
+                let path = url.path.lowercased()
+                if path.contains("/dana-na/auth/") { return }
+                if !didOpenAcademic {
+                    didOpenAcademic = true
+                    webView?.load(URLRequest(url: PortalConfig.webVPNAcademicURL))
+                } else if path.contains("danainfo=") || url.absoluteString.lowercased().contains("danainfo=") {
+                    Task { @MainActor in
+                        let count = await PortalSessionStore.harvestFromWebView()
+                        if count > 0 { self.succeed() }
+                    }
+                }
+                return
+            }
 
             if host == PortalConfig.casHost {
                 // 仍在 CAS：登录页本身不处理；离开登录路径（如成功页）

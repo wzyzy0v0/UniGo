@@ -13,6 +13,10 @@ import Foundation
 enum PortalConfig {
     static let casHost = "ids2.just.edu.cn"
     static let portalHost = "my.just.edu.cn"
+    /// 学校 WebVPN 网关（Pulse Secure / Dana）：张家港校区教务
+    /// 必须经 WebVPN 访问（2026-12-24 用户真机确认）。
+    static let webVPNHost = "vpn.just.edu.cn"
+    static let academicHost = "jwxt.just.edu.cn"
 
     /// 官方 CAS 登录页（不带 service 参数，登录后由容器跳转门户建立会话）。
     static var casLoginURL: URL {
@@ -23,6 +27,41 @@ enum PortalConfig {
         URL(string: "https://\(portalHost)/")!
     }
 
+    /// 官方 WebVPN 登录页，用户在页面内自己输入账号密码。
+    static var webVPNLoginURL: URL {
+        URL(string: "https://\(webVPNHost)/dana-na/auth/url_default/welcome.cgi")!
+    }
+
+    /// 把校内地址改写为 WebVPN 的 DanaInfo 形式：
+    /// http://jwxt.just.edu.cn/jwglxt/kbcx/x.html?gnmkdm=N2151
+    /// → https://vpn.just.edu.cn/jwglxt/kbcx/,DanaInfo=jwxt.just.edu.cn+x.html?gnmkdm=N2151
+    /// https 目标在 DanaInfo 后加 ,SSL。改写规则参考
+    /// Koswu/justvpn 的 encode_url（MIT，只读参考，未抄代码）。
+    static func webVPNURL(for target: URL) -> URL? {
+        guard let host = target.host else { return nil }
+        if host == webVPNHost { return target }
+        var path = target.path.isEmpty ? "/" : target.path
+        let filename: String
+        if path.hasSuffix("/") {
+            filename = ""
+        } else {
+            filename = (path as NSString).lastPathComponent
+            path = (path as NSString).deletingLastPathComponent
+            if !path.hasSuffix("/") { path += "/" }
+        }
+        let sslFlag = target.scheme?.lowercased() == "https" ? ",SSL" : ""
+        var rewritten = "https://\(webVPNHost)\(path),DanaInfo=\(host)\(sslFlag)+\(filename)"
+        if let query = target.query, !query.isEmpty {
+            rewritten += "?\(query)"
+        }
+        return URL(string: rewritten)
+    }
+
+    /// WebVPN 改写后的教务首页，登录容器用它建立教务会话。
+    static var webVPNAcademicURL: URL {
+        webVPNURL(for: URL(string: "http://\(academicHost)/jwglxt/")!)!
+    }
+
     /// 教务地址手动覆盖（UserDefaults），如 https://jwglxt.example.edu.cn/jwglxt
     static let jwglBaseOverrideKey = "portal.jwglBaseURL"
     /// 自动发现 / 试通后缓存的教务地址（UserDefaults）
@@ -30,15 +69,13 @@ enum PortalConfig {
     /// 开学日期（第一周周一），UserDefaults 存 timeIntervalSince1970
     static let semesterStartKey = "portal.semesterStartDate"
 
-    /// 教务候选地址。首选 jwxt.just.edu.cn：教务处《本科学生选课
-    /// 操作指南》（2023-12）公布的教务域名为 jwxt.just.edu.cn/jwglxt；
-    /// 其 https 是否可用待真机实测（指南写的是 http）。其余为常见
-    /// 部署形态兜底，逐个试通后缓存。
+    /// 直连候选地址（WebVPN 之后的兜底）。教务处《本科学生选课
+    /// 操作指南》（2023-12）公布地址为 http://jwxt.just.edu.cn/jwglxt
+    /// （http 不是 https）；https 真机实测连不上，只作末位兜底。
+    /// 此前猜测的 jwglxt/jwgl 子域名无法解析、jw 无课表接口，已删。
     static let jwglBaseCandidates: [String] = [
+        "http://jwxt.just.edu.cn/jwglxt",
         "https://jwxt.just.edu.cn/jwglxt",
-        "https://jwglxt.just.edu.cn/jwglxt",
-        "https://jwgl.just.edu.cn/jwglxt",
-        "https://jw.just.edu.cn/jwglxt",
     ]
 
     /// 待实测：正方课表查询功能号（gnmkdm），不同学校配置可能不同；
@@ -67,7 +104,7 @@ enum PortalConfig {
     static func normalizedJwglBase(_ raw: String) -> String? {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
-        if !value.contains("://") { value = "https://" + value }
+        if !value.contains("://") { value = "http://" + value }
         while value.hasSuffix("/") { value.removeLast() }
         guard let url = URL(string: value), url.host != nil else { return nil }
         if url.path.isEmpty || url.path == "/" {

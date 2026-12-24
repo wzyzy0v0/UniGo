@@ -28,8 +28,8 @@ targets:
       path: UniGo/Info.plist
       properties:
         CFBundleDisplayName: UniGo
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.1.1"
+        CFBundleVersion: "2"
         CFBundleURLTypes:
           - CFBundleURLName: com.wzyzy0v0.unigo.widget
             CFBundleURLSchemes:
@@ -44,6 +44,12 @@ targets:
         NSSupportsLiveActivities: true
         LSApplicationQueriesSchemes:
           - weixin
+        # 教务直连兜底为 http（学校公布地址），只放行该域名。
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            jwxt.just.edu.cn:
+              NSTemporaryExceptionAllowsInsecureHTTPLoads: true
+              NSIncludesSubdomains: false
     entitlements:
       path: UniGo/UniGo.entitlements
       properties:
@@ -68,8 +74,8 @@ targets:
       path: WidgetExtension/Info.plist
       properties:
         CFBundleDisplayName: UniGo 小组件
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.1.1"
+        CFBundleVersion: "2"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:

@@ -23,7 +23,7 @@
 
 - **今日课程**：首页直接看今天的课、下一节是什么、几点、在哪间教室，不用点进课表页翻。
 - **周课表**：整周课程网格，左右滑动切周，课程名、教师、教室、上课节次一并显示，当前节次高亮。
-- **门户同步**：在学校官方登录页登录一次，之后课表原生查询与缓存，断网也能看上次同步的结果；会话过期重新登录一次即可。
+- **WebVPN 同步**：在学校 WebVPN 官方页登录一次，之后课表经 WebVPN 原生查询与缓存，断网也能看上次同步的结果；会话过期重新登录一次即可。
 - **上课提醒**：下一节课开课前通知提醒，锁屏小组件常驻显示下一节课。
 
 ### 校园卡
@@ -42,7 +42,7 @@
 
 ## 三个账号，按需登录
 
-- **学校信息门户** — 课表。官方登录页登录，App 不保存门户密码。
+- **学校 WebVPN / 信息门户** — 课表。官方页面登录，App 不保存密码。
 - **趣智校园** — 热水、余额、账单、使用码。短信验证码或密码登录。
 - **科港 ecard** — 校园卡跳转小程序，导入令牌临时查余额、账单与付款码。
 
@@ -91,6 +91,7 @@ open UniGo.xcodeproj
 - [Food Truck](https://github.com/apple/sample-food-truck)、[Backyard Birds](https://github.com/apple/sample-backyard-birds) — Apple 官方示例，灵动岛与小组件参考
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) — 工程生成
 - [SideStore](https://github.com/SideStore/SideStore) — 自签安装与更新
+- [justvpn](https://github.com/Koswu/justvpn) — 学校 WebVPN 地址改写规则参考
 
 ## License
 
