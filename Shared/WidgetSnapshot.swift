@@ -1,7 +1,7 @@
 import Foundation
 
 /// 主 App 与小组件扩展共享的快照数据（经 App Group 传递）。
-/// 只放展示所需的非敏感数据：不放 loginCode、会话、付款码等凭证。
+/// 只放展示所需的非敏感数据：不放 loginCode、会话、校园码等凭证。
 struct WidgetSnapshot: Codable {
     /// 下一节课名称（无课或未登录时为空）
     var nextCourseName: String?
