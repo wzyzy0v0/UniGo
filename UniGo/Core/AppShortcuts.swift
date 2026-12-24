@@ -43,7 +43,7 @@ struct WaterToggleShortcutIntent: AppIntent {
         if service.isWaterRunning {
             let amount = try await service.stopWater()
             if let amount {
-                return .result(dialog: IntentDialog(String(format: "已关水，本次用水 ¥%.2f", amount)))
+                return .result(dialog: "已关水，本次用水 ¥\(String(format: "%.2f", amount))")
             }
             return .result(dialog: "已关水，金额待对账")
         }
@@ -51,7 +51,7 @@ struct WaterToggleShortcutIntent: AppIntent {
             return .result(dialog: "还没有保存的热水设备，先在 UniGo 里添加")
         }
         try await requestConfirmation(
-            result: .result(dialog: IntentDialog("确认开启\(device.deviceName)的热水？")),
+            result: .result(dialog: "确认开启\(device.deviceName)的热水？"),
             confirmationActionName: .continue
         )
         try await service.startWater(device: device)
