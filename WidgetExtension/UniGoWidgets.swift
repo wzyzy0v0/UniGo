@@ -75,14 +75,14 @@ struct UniGoWidget: Widget {
 
 // MARK: - 控制中心开关
 
-/// 控制中心一键开水/关水。当前为占位，接入趣智后执行真实开阀；
-/// 开阀涉及扣费，正式版需确认与状态回读，不做盲开。
+/// 控制中心一键开水/关水：写待执行标记并打开主 App 执行。
 struct WaterToggleIntent: AppIntent {
     static var title: LocalizedStringResource = "热水开关"
 
-    func perform() async throws -> some IntentResult {
-        // TODO: 接入 QuzhiService 后在此开阀/关阀并回读设备状态。
-        .result()
+    func perform() async throws -> some IntentResult & OpensIntent {
+        // 扩展内不直接开阀：写待执行标记并打开主 App，由主 App 执行并回读状态。
+        WaterControlRequest.post()
+        return .result(opensIntent: OpenURLIntent(URL(string: "unigo://water")!))
     }
 }
 

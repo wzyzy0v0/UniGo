@@ -42,6 +42,8 @@ targets:
         NSCameraUsageDescription: 用于扫描设备二维码以绑定设备
         NSFaceIDUsageDescription: 用于查看校园卡付款码时验证身份
         NSSupportsLiveActivities: true
+        LSApplicationQueriesSchemes:
+          - weixin
     entitlements:
       path: UniGo/UniGo.entitlements
       properties:

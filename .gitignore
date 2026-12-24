@@ -32,3 +32,4 @@ logs/
 # 系统与编辑器
 .DS_Store
 .swiftpm/
+!*TokenStore.swift

@@ -41,3 +41,21 @@ enum WidgetSharedStore {
         defaults?.set(data, forKey: snapshotKey)
     }
 }
+
+/// 控制中心开关的待执行请求：扩展只写标记，主 App 回到前台后执行开/关水。
+enum WaterControlRequest {
+    private static let key = "water.controlRequestAt"
+
+    static func post() {
+        UserDefaults(suiteName: WidgetSharedStore.appGroupId)?
+            .set(Date().timeIntervalSince1970, forKey: key)
+    }
+
+    /// 取出并清除 5 分钟内的请求，过期请求丢弃，避免误开阀。
+    static func consume() -> Bool {
+        guard let defaults = UserDefaults(suiteName: WidgetSharedStore.appGroupId) else { return false }
+        let at = defaults.double(forKey: key)
+        defaults.removeObject(forKey: key)
+        return at > 0 && Date().timeIntervalSince1970 - at < 300
+    }
+}
