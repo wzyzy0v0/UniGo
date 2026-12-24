@@ -88,9 +88,11 @@ private struct PortalWebView: UIViewRepresentable {
         // 持久化存储：登录态跨 App 重启保留，会话未过期时可免密跳过。
         configuration.websiteDataStore = .default()
         configuration.allowsInlineMediaPlayback = true
+        WebViewNewWindow.configure(configuration)
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         context.coordinator.webView = webView
         webView.load(URLRequest(url: PortalConfig.webVPNLoginURL))
@@ -105,7 +107,7 @@ private struct PortalWebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         weak var webView: WKWebView?
         private let onSuccess: () -> Void
         private let onHint: (String?) -> Void
@@ -125,6 +127,17 @@ private struct PortalWebView: UIViewRepresentable {
             self.onSuccess = onSuccess
             self.onHint = onHint
             self.setLoading = setLoading
+        }
+
+        /// 门户卡片 window.open 打开教务等子系统：在当前页加载。
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            WebViewNewWindow.loadInCurrentWebView(
+                navigationAction.request, in: webView)
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

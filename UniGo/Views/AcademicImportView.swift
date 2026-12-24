@@ -603,7 +603,7 @@ struct AcademicImportView: View {
 /// WKWebView 抓取会话：注入 hook、拦截响应、读 DOM、收 Cookie。
 /// 只读页面数据；不读密码框，不回传 Cookie 值。
 final class PageCaptureSession: NSObject, ObservableObject,
-    WKNavigationDelegate, WKScriptMessageHandler
+    WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler
 {
     @Published var isLoading = true
     /// 自动切学期/等刷新中（禁用导入按钮防重复点）
@@ -920,6 +920,19 @@ final class PageCaptureSession: NSObject, ObservableObject,
             ),
             gridCells: [], listBlocks: [], tables: []
         )
+    }
+
+    // MARK: WKUIDelegate
+
+    /// 页面 window.open 新窗口（如门户卡片打开教务）：当前页加载。
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        WebViewNewWindow.loadInCurrentWebView(
+            navigationAction.request, in: webView)
     }
 
     // MARK: WKNavigationDelegate
@@ -1324,6 +1337,7 @@ private struct CaptureWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.allowsInlineMediaPlayback = true
+        WebViewNewWindow.configure(configuration)
         let controller = configuration.userContentController
         controller.add(session, name: "unigoCapture")
         controller.addUserScript(WKUserScript(
@@ -1333,6 +1347,7 @@ private struct CaptureWebView: UIViewRepresentable {
         ))
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = session
+        webView.uiDelegate = session
         webView.allowsBackForwardNavigationGestures = true
         session.webView = webView
         webView.load(URLRequest(url: initialURL))
@@ -1346,5 +1361,6 @@ private struct CaptureWebView: UIViewRepresentable {
             .removeScriptMessageHandler(forName: "unigoCapture")
         webView.configuration.userContentController.removeAllUserScripts()
         webView.navigationDelegate = nil
+        webView.uiDelegate = nil
     }
 }

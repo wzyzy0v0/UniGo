@@ -290,8 +290,10 @@ private struct CampusWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        WebViewNewWindow.configure(configuration)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         context.coordinator.loadedURL = url
         webView.load(URLRequest(url: url))
@@ -307,12 +309,23 @@ private struct CampusWebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         @Binding var isLoading: Bool
         var loadedURL: URL?
 
         init(isLoading: Binding<Bool>) {
             _isLoading = isLoading
+        }
+
+        /// 子系统 window.open 新窗口：在当前页加载。
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            WebViewNewWindow.loadInCurrentWebView(
+                navigationAction.request, in: webView)
         }
 
         func webView(
