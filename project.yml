@@ -42,7 +42,6 @@ targets:
         NSCameraUsageDescription: 用于扫描设备二维码以绑定设备
         NSSupportsLiveActivities: true
         LSApplicationQueriesSchemes:
-          - weixin
           - alipays
         # 教务直连兜底为 http（学校公布地址），只放行该域名。
         NSAppTransportSecurity:

@@ -1,7 +1,7 @@
 import AppIntents
 import Foundation
 
-/// 快捷指令：下一节课、校园卡余额、热水开关。
+/// 快捷指令：下一节课、热水开关。
 struct NextCourseIntent: AppIntent {
     static var title: LocalizedStringResource = "下一节课"
     static var description = IntentDescription("查看下一节课的名称与时间")
@@ -13,18 +13,6 @@ struct NextCourseIntent: AppIntent {
             return .result(dialog: "下一节课是\(name)\(time)")
         }
         return .result(dialog: "暂无下一节课，登录信息门户同步课表后可用")
-    }
-}
-
-struct EcardBalanceIntent: AppIntent {
-    static var title: LocalizedStringResource = "校园卡余额"
-    static var description = IntentDescription("查看科港 ecard 校园卡余额")
-
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        if let balance = WidgetSharedStore.read().ecardBalance {
-            return .result(dialog: "校园卡余额 ¥\(balance)")
-        }
-        return .result(dialog: "暂无余额数据，在 UniGo 导入令牌后可用")
     }
 }
 
@@ -66,12 +54,6 @@ struct UniGoShortcuts: AppShortcutsProvider {
             phrases: ["用 \(.applicationName) 查下一节课"],
             shortTitle: "下一节课",
             systemImageName: "calendar"
-        )
-        AppShortcut(
-            intent: EcardBalanceIntent(),
-            phrases: ["用 \(.applicationName) 查校园卡余额"],
-            shortTitle: "校园卡余额",
-            systemImageName: "creditcard"
         )
         AppShortcut(
             intent: WaterToggleShortcutIntent(),

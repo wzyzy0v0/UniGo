@@ -1,11 +1,10 @@
 import SwiftUI
 import UserNotifications
 
-/// 我的：三个账号体系分别登录（门户 / 趣智 / 科港 ecard）与设置。
+/// 我的：两个账号体系分别登录（门户 / 趣智）与设置。
 /// 凭证只进 Keychain，门户不存密码。
 struct ProfileView: View {
     @ObservedObject private var quzhi = QuzhiService.shared
-    @State private var ecardHasToken = EcardTokenStore.hasValidToken
     @State private var showPortalLogin = false
     @State private var showNotice = false
     @State private var showClearConfirm = false
@@ -24,18 +23,12 @@ struct ProfileView: View {
                             Label("信息门户", systemImage: "building.columns")
                         }
                     }
-                    // 热水与校园卡的功能入口只在「生活」页，这里只显示账号状态。
+                    // 热水功能入口在热水页，这里只显示账号状态。
                     LabeledContent {
                         Text(quzhi.isLoggedIn ? quzhi.maskedTelephone : "未登录")
                             .foregroundStyle(.secondary)
                     } label: {
                         Label("趣智校园", systemImage: "drop")
-                    }
-                    LabeledContent {
-                        Text(ecardHasToken ? "令牌有效" : "未导入")
-                            .foregroundStyle(.secondary)
-                    } label: {
-                        Label("科港 ecard", systemImage: "creditcard")
                     }
                 }
                 Section("设置") {
@@ -69,7 +62,6 @@ struct ProfileView: View {
             }
             .navigationTitle("我的")
             .onAppear {
-                ecardHasToken = EcardTokenStore.hasValidToken
                 Task { await refreshNotificationStatus() }
             }
             .sheet(isPresented: $showPortalLogin) {
@@ -87,12 +79,11 @@ struct ProfileView: View {
                 Button("清除全部本地数据", role: .destructive) {
                     Task {
                         await AppNotice.clearLocalData()
-                        ecardHasToken = false
                     }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将删除本机保存的账号凭证、课表缓存与网页登录态，三个账号需重新登录。")
+                Text("将删除本机保存的账号凭证、课表缓存与网页登录态，两个账号需重新登录。")
             }
         }
     }

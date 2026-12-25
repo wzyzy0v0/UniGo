@@ -81,7 +81,7 @@ struct UniGoWidget: Widget {
             UniGoWidgetView(entry: entry)
         }
         .configurationDisplayName("UniGo")
-        .description("下一节课、热水状态与校园卡余额")
+        .description("下一节课与热水状态")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }

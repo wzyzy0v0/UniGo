@@ -2,14 +2,12 @@ import SwiftUI
 import UIKit
 
 /// 今日首页：学期概览（教学周/学期/假期倒计时）、下一节课大卡、
-/// 今日时间轴、考试倒计时、热水（趣智余额）/校园码/应用中心快捷。
-/// 门户一卡通余额与借阅不进首页（张家港不互通，2026-12-25 用户定）；
-/// 校园卡只走科港 ecard 入口。
+/// 今日时间轴、考试倒计时、热水（趣智余额）/应用中心快捷。
+/// 门户一卡通余额与借阅不进首页（张家港不互通，2026-12-25 用户定）。
 /// 课程数据读课表缓存 + 手动课程（与课表页同一口径），
 /// 不在此页发起教务请求；无缓存时引导去课表页导入/登录。
 struct HomeView: View {
     @ObservedObject private var quzhi = QuzhiService.shared
-    @State private var showingManualOpenHint = false
     @State private var todayCourses: [Course] = []
     @State private var nextCourse: NextCourseFinder.NextCourse?
     @State private var nextExam: ExamRecord?
@@ -141,26 +139,6 @@ struct HomeView: View {
                         }
                     }
                 }
-                Section("校园卡") {
-                    if EcardTokenStore.hasValidToken {
-                        NavigationLink {
-                            EcardView()
-                        } label: {
-                            Label("校园码", systemImage: "qrcode")
-                        }
-                    } else {
-                        Button {
-                            showingManualOpenHint = true
-                        } label: {
-                            Label("校园码", systemImage: "qrcode")
-                        }
-                    }
-                    NavigationLink {
-                        EcardView()
-                    } label: {
-                        Label("科港 ecard", systemImage: "creditcard")
-                    }
-                }
                 Section("应用中心") {
                     NavigationLink {
                         AppCenterView()
@@ -175,14 +153,6 @@ struct HomeView: View {
                 reloadToday()
             }
             .onAppear { reloadToday() }
-            .alert("打开校园码", isPresented: $showingManualOpenHint) {
-                Button("复制链接并打开微信") {
-                    EcardMiniProgram.openCampusCode { _ in }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text(EcardMiniProgram.guideText)
-            }
         }
     }
 

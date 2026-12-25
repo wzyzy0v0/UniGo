@@ -1,7 +1,7 @@
 import Foundation
 
 // 日志脱敏。借鉴 LinYu iOS（MIT，https://github.com/yehu-imei/linyu-ios）
-// 的 LogRedactor，并扩充科港 ecard 与信息门户的敏感键。
+// 的 LogRedactor，并扩充信息门户的敏感键。
 // 纪律：接口层日志只记路径、状态码、耗时，不记请求体；
 // 即便如此，任何要落日志/导出的文本先过一遍 mask。
 
@@ -12,7 +12,7 @@ enum LogRedactor {
         "code", "smsCode", "signature", "sign", "secret",
         "randomNumber", "random", "telephone", "telPhone", "newTelephone",
         "userId", "accountId", "snCode", "macAddress", "orderNo",
-        // 科港 ecard
+        // 通用支付 / 卡类
         "sw-Authorization", "privateKey", "publicKey", "payCode",
         "paymentCode", "qrCode", "offlineCode", "ssltype", "verno",
         "cardNo", "cardNumber", "accountNo", "bankCardNo", "idCard",

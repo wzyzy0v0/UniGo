@@ -1,7 +1,7 @@
 import Foundation
 
 /// 主 App 与小组件扩展共享的快照数据（经 App Group 传递）。
-/// 只放展示所需的非敏感数据：不放 loginCode、会话、校园码等凭证。
+/// 只放展示所需的非敏感数据：不放 loginCode、会话等凭证。
 struct WidgetSnapshot: Codable {
     /// 下一节课名称（无课或未登录时为空）
     var nextCourseName: String?
@@ -13,15 +13,12 @@ struct WidgetSnapshot: Codable {
     var nextExamDate: Date? = nil
     /// 热水是否使用中
     var waterRunning: Bool
-    /// 校园卡余额（元，展示用）
-    var ecardBalance: String?
     var updatedAt: Date
 
     static let placeholder = WidgetSnapshot(
         nextCourseName: nil,
         nextCourseTime: nil,
         waterRunning: false,
-        ecardBalance: nil,
         updatedAt: Date(timeIntervalSince1970: 0)
     )
 }

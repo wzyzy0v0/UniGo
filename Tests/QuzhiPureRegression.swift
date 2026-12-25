@@ -232,11 +232,11 @@ enum QuzhiPureRegression {
         check(maskedForm.contains("month=2026-12"), "普通字段保留")
         check(LogRedactor.mask("联系 13812345678 确认").contains("138****5678"),
               "手机号打码")
-        // ecard / 门户扩充键
-        let ecard = #"{"privateKey":"PK123","sw-Authorization":"Bearer xyz","payCode":"123456"}"#
-        let maskedEcard = LogRedactor.mask(ecard)
-        check(!maskedEcard.contains("PK123") && !maskedEcard.contains("123456"),
-              "ecard 敏感键打码")
+        // 支付卡类 / 门户扩充键
+        let cardPayload = #"{"privateKey":"PK123","sw-Authorization":"Bearer xyz","payCode":"123456"}"#
+        let maskedCard = LogRedactor.mask(cardPayload)
+        check(!maskedCard.contains("PK123") && !maskedCard.contains("123456"),
+              "支付卡类敏感键打码")
         check(!LogRedactor.mask("Cookie: CASTGC=TGT-1; JSESSIONID=abc").contains("TGT-1"),
               "Cookie 整行打码")
         check(!LogRedactor.mask("Authorization: Bearer abc.def-123").contains("abc.def"),

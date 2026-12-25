@@ -3,7 +3,7 @@ import Security
 
 /// Keychain 凭证存储封装。
 ///
-/// 所有账号凭证（趣智 loginCode、科港 ecard 登录态、门户会话 Cookie）
+/// 所有账号凭证（趣智 loginCode、门户会话 Cookie）
 /// 只进 Keychain，绝不进 UserDefaults、文件或日志。
 /// 借鉴 LinYu iOS（MIT）的 Session / SavedCredential 做法：
 /// 会话类凭证用 AfterFirstUnlock（后台与小组件需要读取），
@@ -84,6 +84,4 @@ enum CredentialKey {
     static let quzhiTelephone = "quzhi.telephone"
     // 信息门户（只存会话 Cookie，不存密码）
     static let portalSessionCookies = "portal.sessionCookies"
-    // 科港 ecard
-    static let ecardSession = "ecard.session"
 }

@@ -88,7 +88,7 @@ enum NextCourseFinder {
         return best
     }
 
-    /// 把下一节课写入小组件共享快照（保留热水 / 校园卡字段不动）。
+    /// 把下一节课写入小组件共享快照（保留热水字段不动）。
     static func updateWidget(courses: [Course]) {
         var snapshot = WidgetSharedStore.read()
         if let next = next(in: courses) {
