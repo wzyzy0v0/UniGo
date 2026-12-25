@@ -27,7 +27,7 @@ struct RootTabView: View {
         // Home Indicator 闲置自动隐藏，上滑手势时再出现。
         .persistentSystemOverlays(.hidden)
         // 首次启动告知：勾选同意后进入。
-        .fullScreenCover(isPresented: $showNotice) {
+        .sheet(isPresented: $showNotice) {
             AppNoticeView(requiresConsent: true) {
                 showNotice = false
             }

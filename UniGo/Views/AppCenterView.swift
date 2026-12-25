@@ -138,56 +138,56 @@ struct CampusApp: Identifiable {
             systemImage: "book",
             url: URL(string: "https://jwxt.just.edu.cn/sso/Sudylogin"),
             access: .restricted,
-            note: "课表/成绩/考试/选课；校外先登录 WebVPN"
+            note: "校外先登录 WebVPN"
         ),
         CampusApp(
             id: "portal-schedule", name: "个人日程", category: .academic,
             systemImage: "calendar",
             url: PortalConfig.portalScheduleURL,
             access: .portal,
-            note: "门户日程：我的日程/当天课程/我的日历"
+            note: ""
         ),
         CampusApp(
             id: "library", name: "网上图书馆", category: .academic,
             systemImage: "books.vertical",
             url: URL(string: "https://lib.just.edu.cn/"),
             access: .direct,
-            note: "网上图书馆入口，电子资源直达"
+            note: ""
         ),
         CampusApp(
             id: "payment", name: "缴费平台", category: .life,
             systemImage: "creditcard",
             url: URL(string: "https://jfpt.just.edu.cn/"),
             access: .direct,
-            note: "直达子域名，不自动走 WebVPN"
+            note: ""
         ),
         CampusApp(
             id: "student-affairs", name: "智慧学工", category: .life,
             systemImage: "person.2",
             url: URL(string: "https://stuhome.just.edu.cn/"),
             access: .restricted,
-            note: "校外有限制页提示，需走 VPN"
+            note: "校外需 VPN"
         ),
         CampusApp(
             id: "portal", name: "信息门户", category: .campus,
             systemImage: "building.columns",
             url: PortalConfig.portalAppCenterURL,
             access: .portal,
-            note: "门户应用中心（校外可直达）"
+            note: ""
         ),
         CampusApp(
             id: "calendar", name: "校历", category: .campus,
             systemImage: "calendar.badge.clock",
             url: nil,
             access: .portal,
-            note: "CMS 静态页，直达地址待校准，先开门户应用中心"
+            note: ""
         ),
         CampusApp(
             id: "webvpn", name: "WebVPN 登录", category: .campus,
             systemImage: "lock.shield",
             url: PortalConfig.webVPNLoginURL,
             access: .portal,
-            note: "校外访问教务等受限系统前先登录"
+            note: ""
         ),
     ]
 }

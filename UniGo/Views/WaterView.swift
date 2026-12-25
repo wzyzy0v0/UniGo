@@ -170,7 +170,6 @@ private struct WaterHomeView: View {
             }
             Button("取消", role: .cancel) { pendingStart = nil }
         } message: {
-            Text("开阀后按用量实时计费，预扣金额以设备配置为准。")
         }
         .confirmationDialog("结束用水？", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("关水并结算") { stop() }

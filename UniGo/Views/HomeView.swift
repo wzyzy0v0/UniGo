@@ -121,10 +121,6 @@ struct HomeView: View {
                                 : "\(next.holiday.name) · \(next.daysUntil) 天后"
                         )
                     }
-                    Text("教学周按开学日期推算、放假安排待与正式通知核对，"
-                        + "以学校通知为准。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
                 Section("热水") {
                     NavigationLink {

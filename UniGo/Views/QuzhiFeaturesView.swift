@@ -272,7 +272,7 @@ struct QuzhiRechargeView: View {
                 }
                 .disabled(isOrdering)
             } footer: {
-                Text("下单前会再次确认金额。支付完成后回到本页会自动刷新余额；到账以服务端为准。")
+                Text("支付后回本页刷新余额。")
             }
         }
         .refreshable { await load() }
@@ -523,7 +523,6 @@ struct QuzhiBathView: View {
                         bathroomRow(bathroom)
                     }
                 } footer: {
-                    Text("空闲与排队状态以现场为准。")
                 }
             }
         }
