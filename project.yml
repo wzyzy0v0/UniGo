@@ -43,6 +43,7 @@ targets:
         NSSupportsLiveActivities: true
         LSApplicationQueriesSchemes:
           - alipays
+          - weixin
         # 教务直连兜底为 http（学校公布地址），只放行该域名。
         NSAppTransportSecurity:
           NSExceptionDomains:

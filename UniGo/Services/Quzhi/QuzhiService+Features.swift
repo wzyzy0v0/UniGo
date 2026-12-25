@@ -21,11 +21,17 @@ extension QuzhiService {
             .sorted { ($0.amountYuan ?? 0) < ($1.amountYuan ?? 0) }
     }
 
-    /// 当前项目是否开通支付宝充值（payWay 含 "2"）。
-    func fetchAlipayRechargeAllowed() async throws -> Bool {
+    /// 当前项目开通的支付方式代码（payWay 拆段，如 ["1"] / ["1","2"]）。
+    /// 代码本身非敏感，UI 展示供真机校准 1=微信推定。
+    func fetchRechargePayWays() async throws -> [String] {
         let data = try await api.get("/settlement/recharge/pay/mode")
         let resp = try api.decode(PayModeData.self, from: data, path: "rechargePayMode")
-        return RechargePolicy.payWayAllowsAlipay(resp.data?.payWay)
+        return RechargePolicy.payWayTokens(resp.data?.payWay)
+    }
+
+    /// 当前项目是否开通支付宝充值（payWay 含 "2"）。
+    func fetchAlipayRechargeAllowed() async throws -> Bool {
+        try await fetchRechargePayWays().contains(RechargePolicy.alipayPayWay)
     }
 
     /// 支付宝充值下单，返回已校验的 App Pay orderInfo。

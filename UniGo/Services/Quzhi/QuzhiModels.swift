@@ -534,35 +534,86 @@ struct RechargePackage: Decodable, Identifiable, Equatable {
     }
 }
 
-/// 支付方式响应。data 形状未实测：可能是对象、数组或纯字符串，宽容提取 payWay。
+/// 支付方式响应。data 形状未实测（真机曾误判未开通支付宝），宽容提取：
+/// 纯字符串/数字、数组、{payWay:[1,2]}、嵌套对象、{alipay:1,wechat:1}
+/// 开关形态都认。提取结果 join 成 "1,2" 形态供 RechargePolicy 判定，
+/// UI 展示代码供真机校准。
 struct PayModeData: Decodable {
     let payWay: String?
 
-    private enum CodingKeys: String, CodingKey {
-        case payWay, payWays, payMode, mode, type, value
+    init(from decoder: Decoder) throws {
+        let value = try PayModeJSONValue(from: decoder)
+        var tokens: [String] = []
+        PayModeData.collect(value, into: &tokens)
+        var seen = Set<String>()
+        let unique = tokens.filter { seen.insert($0).inserted }
+        payWay = unique.isEmpty ? nil : unique.joined(separator: ",")
+    }
+
+    private static let wayKeys: Set<String> = [
+        "payway", "payways", "paymode", "paymodes", "mode", "modes",
+        "way", "ways", "type", "types", "value", "values",
+        "channel", "channels", "paytype", "paytypes",
+    ]
+
+    private static func collect(_ value: PayModeJSONValue,
+                                into tokens: inout [String]) {
+        switch value {
+        case .string(let text):
+            tokens += RechargePolicy.payWayTokens(text)
+        case .number(let number):
+            tokens += RechargePolicy.payWayTokens(
+                number == number.rounded() ? String(Int(number)) : String(number))
+        case .bool, .null:
+            break
+        case .array(let items):
+            for item in items { collect(item, into: &tokens) }
+        case .object(let dict):
+            for (key, field) in dict {
+                let normalized = key.lowercased()
+                    .filter { $0.isLetter || $0.isNumber }
+                if normalized.contains("alipay") || normalized == "ali" {
+                    if field.isTruthy { tokens.append(RechargePolicy.alipayPayWay) }
+                } else if normalized.contains("wechat")
+                            || normalized.contains("weixin")
+                            || normalized == "wx" {
+                    if field.isTruthy { tokens.append(RechargePolicy.wechatPayWay) }
+                } else if wayKeys.contains(normalized) {
+                    collect(field, into: &tokens)
+                } else if case .object = field {
+                    collect(field, into: &tokens)
+                } else if case .array = field {
+                    collect(field, into: &tokens)
+                }
+            }
+        }
+    }
+}
+
+/// pay/mode 响应的通用 JSON 值（只为宽容提取 payWay，不落盘不进日志）。
+private enum PayModeJSONValue: Decodable {
+    case string(String), number(Double), bool(Bool), null
+    case array([PayModeJSONValue]), object([String: PayModeJSONValue])
+
+    var isTruthy: Bool {
+        switch self {
+        case .bool(let b): return b
+        case .number(let n): return n != 0
+        case .string(let s):
+            return ["1", "true", "yes", "y"].contains(s.lowercased())
+        default: return false
+        }
     }
 
     init(from decoder: Decoder) throws {
-        if let text = try? decoder.singleValueContainer().decode(FlexibleText.self),
-           let value = text.value, !value.isEmpty {
-            payWay = value
-            return
-        }
-        if let array = try? decoder.singleValueContainer().decode([PayModeData].self) {
-            let ways = array.compactMap { $0.payWay }.filter { !$0.isEmpty }
-            payWay = ways.isEmpty ? nil : ways.joined(separator: ",")
-            return
-        }
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        var found: String?
-        for key in [CodingKeys.payWay, .payWays, .payMode, .mode, .type, .value] {
-            if let field = try? values.decodeIfPresent(FlexibleText.self, forKey: key),
-               !field.text.isEmpty {
-                found = field.text
-                break
-            }
-        }
-        payWay = found
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([PayModeJSONValue].self) { self = .array(a) }
+        else if let o = try? c.decode([String: PayModeJSONValue].self) { self = .object(o) }
+        else { self = .null }
     }
 }
 

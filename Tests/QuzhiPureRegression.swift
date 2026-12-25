@@ -318,6 +318,11 @@ enum QuzhiPureRegression {
         check(!RechargePolicy.payWayAllowsAlipay("1,3"), "payWay=1,3 不允许")
         check(!RechargePolicy.payWayAllowsAlipay(nil), "payWay 缺失不允许")
         check(!RechargePolicy.payWayAllowsAlipay(""), "payWay 空不允许")
+        check(RechargePolicy.payWayAllowsAlipay("12"), "payWay=12 无分隔符含支付宝")
+        check(RechargePolicy.payWayAllowsWechat("1"), "payWay=1 允许微信")
+        check(RechargePolicy.payWayAllowsWechat("1,2"), "payWay=1,2 允许微信")
+        check(!RechargePolicy.payWayAllowsWechat("2"), "payWay=2 不含微信")
+        check(RechargePolicy.payWayTokens("1,2") == ["1", "2"], "payWay 拆段")
 
         // orderInfo 须含 sign= 且非 http 开头
         check(RechargePolicy.isAlipayOrderInfo("app_id=1&sign=abc&sign_type=RSA2"),

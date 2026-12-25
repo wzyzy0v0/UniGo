@@ -600,8 +600,17 @@ enum PreDeductPolicy {
 enum RechargePolicy {
     static let minYuan = 0.01
     static let maxYuan = 10000.0
-    /// 支付宝 payWay 标识。
+    /// 支付宝 payWay 标识（文档 7.5 确认）。
     static let alipayPayWay = "2"
+    /// 微信 payWay 标识（按 1=微信/2=支付宝惯例推定，未实测；
+    /// UI 展示支付方式代码供真机校准）。
+    static let wechatPayWay = "1"
+    /// 趣智校园微信小程序拉起地址（LinYu 实测口径）。
+    static let wechatMiniProgramURL =
+        "weixin://dl/business/?appid=wx2ded7c2a06ef15ea&path=pages/index/index"
+    /// 趣智校园支付宝小程序充值页拉起地址（文档小程序 ID）。
+    static let alipayMiniProgramURL =
+        "alipays://platformapi/startapp?appId=2018090661238647&page=pages%2Frecharge%2Frecharge"
 
     /// 规整充值金额（元）：合法范围 0.01~10000、最多两位小数，
     /// 去掉多余小数位与前导零（"10.00"→"10"、"10.50"→"10.5"、"0.10"→"0.1"）。
@@ -634,14 +643,29 @@ enum RechargePolicy {
                                       locale: Locale(identifier: "en_US_POSIX"), value))
     }
 
-    /// payWay 是否含支付宝 "2"。分隔符形态（"1,2"）按段精确匹配，
-    /// 无分隔符形态按文档口径「含 2」判断。
-    static func payWayAllowsAlipay(_ payWay: String?) -> Bool {
-        guard let payWay, !payWay.isEmpty else { return false }
-        let tokens = payWay.split(whereSeparator: { ",;|/ ".contains($0) })
+    /// payWay 拆段：分隔符形态（"1,2"）按段拆，
+    /// 无分隔符多位数字形态（"12"）按位拆（文档口径「含 2」）。
+    static func payWayTokens(_ payWay: String?) -> [String] {
+        guard let payWay, !payWay.isEmpty else { return [] }
+        let parts = payWay.split(whereSeparator: { ",;|/ ".contains($0) })
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        if tokens.count > 1 { return tokens.contains(alipayPayWay) }
-        return payWay.contains(alipayPayWay)
+            .filter { !$0.isEmpty }
+        if parts.count > 1 { return parts }
+        let single = parts.first ?? ""
+        if single.count > 1, single.allSatisfy({ $0.isNumber }) {
+            return single.map { String($0) }
+        }
+        return single.isEmpty ? [] : [single]
+    }
+
+    /// payWay 是否含支付宝 "2"。
+    static func payWayAllowsAlipay(_ payWay: String?) -> Bool {
+        payWayTokens(payWay).contains(alipayPayWay)
+    }
+
+    /// payWay 是否含微信 "1"（推定口径，见 wechatPayWay）。
+    static func payWayAllowsWechat(_ payWay: String?) -> Bool {
+        payWayTokens(payWay).contains(wechatPayWay)
     }
 
     /// App Pay 单校验：orderInfo 须含 `sign=` 且非 http 开头，

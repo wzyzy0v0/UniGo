@@ -39,7 +39,9 @@ struct QuzhiRechargeView: View {
     @State private var selectedPackageId: String?
     @State private var customAmount = ""
     @State private var useCustomAmount = false
-    @State private var alipayAllowed: Bool?
+    @State private var payWays: [String]?
+    @State private var confirmMiniProgram: String?
+    @State private var miniProgramFallback: String?
     @State private var isLoading = false
     @State private var isOrdering = false
     @State private var confirmAmount: String?
@@ -60,6 +62,14 @@ struct QuzhiRechargeView: View {
         return packages.first { $0.id == selectedPackageId }?.givenYuan ?? 0
     }
 
+    private var alipayAllowed: Bool? {
+        payWays.map { $0.contains(RechargePolicy.alipayPayWay) }
+    }
+
+    private var wechatAllowed: Bool {
+        payWays?.contains(RechargePolicy.wechatPayWay) ?? false
+    }
+
     var body: some View {
         Group {
             if service.isLoggedIn {
@@ -72,7 +82,7 @@ struct QuzhiRechargeView: View {
         .tint(.blue)
         .task { await load() }
         .onChange(of: scenePhase) { _, phase in
-            // 从支付宝回来后刷新钱包余额确认到账。
+            // 从支付渠道回来后刷新钱包余额确认到账。
             if phase == .active, service.isLoggedIn {
                 Task { _ = try? await service.fetchBalance() }
             }
@@ -93,7 +103,42 @@ struct QuzhiRechargeView: View {
         } message: {
             Text("未能拉起支付宝。可以复制订单串后手动处理，或稍后重试。")
         }
+        .confirmationDialog("去小程序充值？", isPresented: miniConfirmBinding,
+                            titleVisibility: .visible) {
+            Button("打开小程序") {
+                if let channel = confirmMiniProgram { openMiniProgram(channel) }
+                confirmMiniProgram = nil
+            }
+            Button("取消", role: .cancel) { confirmMiniProgram = nil }
+        } message: {
+            Text(miniConfirmMessage)
+        }
+        .alert("无法打开小程序", isPresented: miniFallbackBinding) {
+            Button("好", role: .cancel) { miniProgramFallback = nil }
+        } message: {
+            Text(miniProgramFallback ?? "")
+        }
         .quzhiErrorAlert($errorMessage)
+    }
+
+    private var miniConfirmBinding: Binding<Bool> {
+        Binding(get: { confirmMiniProgram != nil },
+                set: { if !$0 { confirmMiniProgram = nil } })
+    }
+
+    private var miniFallbackBinding: Binding<Bool> {
+        Binding(get: { miniProgramFallback != nil },
+                set: { if !$0 { miniProgramFallback = nil } })
+    }
+
+    private var miniConfirmMessage: String {
+        let channel = confirmMiniProgram == "wechat" ? "微信" : "支付宝"
+        var text = "将打开趣智校园\(channel)小程序充值"
+        if let amount = chosenAmount {
+            text += "，请在小程序里选择 \(MoneyFormat.withSymbol(Double(amount) ?? 0))"
+        }
+        text += "。支付完成后回到本页会自动刷新余额。"
+        return text
     }
 
     private var confirmBinding: Binding<Bool> {
@@ -174,24 +219,58 @@ struct QuzhiRechargeView: View {
             }
 
             Section {
+                if let payWays {
+                    HStack {
+                        Text("支付方式代码")
+                        Spacer()
+                        Text(payWays.isEmpty ? "未返回" : payWays.joined(separator: "、"))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .font(.footnote)
+                }
                 if alipayAllowed == false {
-                    Label("当前项目未开通支付宝充值", systemImage: "exclamationmark.circle")
+                    Label("当前项目未开通支付宝 App 充值，请用小程序充值",
+                          systemImage: "exclamationmark.circle")
                         .foregroundStyle(.orange)
                 }
+                if alipayAllowed != false {
+                    Button {
+                        confirmAmount = chosenAmount
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isOrdering { ProgressView() }
+                            Text(chosenAmount.map {
+                                "支付宝充值 \(MoneyFormat.withSymbol(Double($0) ?? 0))"
+                            } ?? "支付宝充值")
+                            .fontWeight(.semibold)
+                            Spacer()
+                        }
+                    }
+                    .disabled(isOrdering || chosenAmount == nil)
+                }
                 Button {
-                    confirmAmount = chosenAmount
+                    confirmMiniProgram = "wechat"
                 } label: {
                     HStack {
                         Spacer()
-                        if isOrdering { ProgressView() }
-                        Text(chosenAmount.map {
-                            "支付宝充值 \(MoneyFormat.withSymbol(Double($0) ?? 0))"
-                        } ?? "支付宝充值")
-                        .fontWeight(.semibold)
+                        Text(wechatAllowed ? "微信小程序充值" : "微信小程序充值（试）")
+                            .fontWeight(.semibold)
                         Spacer()
                     }
                 }
-                .disabled(isOrdering || chosenAmount == nil || alipayAllowed == false)
+                .disabled(isOrdering)
+                Button {
+                    confirmMiniProgram = "alipay"
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text("支付宝小程序充值")
+                        Spacer()
+                    }
+                }
+                .disabled(isOrdering)
             } footer: {
                 Text("下单前会再次确认金额。支付完成后回到本页会自动刷新余额；到账以服务端为准。")
             }
@@ -210,7 +289,7 @@ struct QuzhiRechargeView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-        alipayAllowed = try? await service.fetchAlipayRechargeAllowed()
+        payWays = try? await service.fetchRechargePayWays()
     }
 
     private func placeOrder(amount: String) {
@@ -237,6 +316,27 @@ struct QuzhiRechargeView: View {
         UIApplication.shared.open(url, options: [:]) { success in
             Task { @MainActor in
                 if !success { showCopyFallback = true }
+            }
+        }
+    }
+
+    private func openMiniProgram(_ channel: String) {
+        let urlString = channel == "wechat"
+            ? RechargePolicy.wechatMiniProgramURL
+            : RechargePolicy.alipayMiniProgramURL
+        guard let url = URL(string: urlString) else {
+            miniProgramFallback = "链接无效，请稍后重试。"
+            return
+        }
+        // 微信支付 App 支付需 OpenSDK 与商户应用，自签不可用；
+        // 走官方小程序充值，支付在小程序内完成，回本页刷新余额。
+        UIApplication.shared.open(url, options: [:]) { success in
+            Task { @MainActor in
+                if !success {
+                    miniProgramFallback = channel == "wechat"
+                        ? "未能打开微信小程序。请在微信搜索「趣智校园」充值。"
+                        : "未能打开支付宝小程序。请在支付宝搜索「趣智校园」充值。"
+                }
             }
         }
     }
