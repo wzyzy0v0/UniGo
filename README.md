@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="assets/logo.png" width="120" alt="UniGo" />
   <h1>UniGo</h1>
   <p>江苏科技大学张家港校区校园整合 App —— 宿舍热水、教务课表、校园卡装进一个 iOS 原生应用，液态玻璃界面，小组件、灵动岛、控制中心、快捷指令全套。</p>
   <p>
