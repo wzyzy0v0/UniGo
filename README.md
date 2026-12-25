@@ -76,11 +76,6 @@ https://raw.githubusercontent.com/wzyzy0v0/UniGo/main/source.json
 - 签名时保留小组件扩展与共享权限，小组件、灵动岛、控制中心开关才能正常工作。
 - 覆盖更新保留登录状态与本地数据，签名续期按 SideStore 的说明操作。
 
-## 还没做的
-
-- 电费查询
-- 多课表管理
-
 ## 从源码构建
 
 需要 Xcode 26 与 XcodeGen：
