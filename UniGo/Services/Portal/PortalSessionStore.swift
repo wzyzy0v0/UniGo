@@ -29,7 +29,11 @@ enum PortalSessionStore {
             value = cookie.value
             domain = cookie.domain
             path = cookie.path
+            // 会话 Cookie 无过期时间，WebKit 重启即丢；保存时给 30 天
+            // 有效期，恢复注入后登录态可跨重启保留（服务端失效仍以
+            // 服务端判定为准，过期自动重新登录）。
             expiresAt = cookie.expiresDate?.timeIntervalSince1970
+                ?? Date().addingTimeInterval(30 * 24 * 3600).timeIntervalSince1970
             isSecure = cookie.isSecure
             isHTTPOnly = cookie.isHTTPOnly
         }
@@ -121,6 +125,19 @@ enum PortalSessionStore {
         let school = await webViewCookies().filter { isSchoolDomain($0.domain) }
         if !school.isEmpty { save(cookies: school) }
         return school.count
+    }
+
+    /// 打开容器前把 Keychain 副本恢复注入 WebView 数据存储：
+    /// 会话 Cookie 在 WebKit 持久存储里重启即失，靠这份副本续上。
+    @MainActor
+    static func restoreToWebView() async {
+        let cookieStore = WKWebsiteDataStore.default().httpCookieStore
+        for stored in loadCookies() {
+            guard let cookie = stored.httpCookie else { continue }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                cookieStore.setCookie(cookie) { continuation.resume() }
+            }
+        }
     }
 
     /// 清除 WebView 中学校域名的 Cookie 与网站数据（退出登录时调用）。

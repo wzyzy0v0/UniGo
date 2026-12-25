@@ -1350,7 +1350,10 @@ private struct CaptureWebView: UIViewRepresentable {
         webView.uiDelegate = session
         webView.allowsBackForwardNavigationGestures = true
         session.webView = webView
-        webView.load(URLRequest(url: initialURL))
+        Task { @MainActor in
+            await PortalSessionStore.restoreToWebView()
+            webView.load(URLRequest(url: initialURL))
+        }
         return webView
     }
 

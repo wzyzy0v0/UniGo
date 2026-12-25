@@ -95,7 +95,10 @@ private struct PortalWebView: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         context.coordinator.webView = webView
-        webView.load(URLRequest(url: PortalConfig.webVPNLoginURL))
+        Task { @MainActor in
+            await PortalSessionStore.restoreToWebView()
+            webView.load(URLRequest(url: PortalConfig.webVPNLoginURL))
+        }
         return webView
     }
 

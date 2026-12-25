@@ -4,7 +4,7 @@ import WebKit
 
 /// 应用中心：借鉴门户「我的应用 / 应用中心」（#/appcenter，
 /// 2026-12-25 实地扒取）的入口聚合。注册表只放已确认的直达
-/// 地址；校历/校车为 CMS 静态页、直达地址未抓到，入口先落到
+/// 地址；校历为 CMS 静态页、直达地址未抓到，入口先落到
 /// 门户应用中心，待真机校准后补直达。
 ///
 /// 校外访问口径：门户应用直达子域名无一自动走 WebVPN；
@@ -169,13 +169,6 @@ struct CampusApp: Identifiable {
             note: "校外有限制页提示，需走 VPN"
         ),
         CampusApp(
-            id: "welcome", name: "迎新系统", category: .life,
-            systemImage: "sparkles",
-            url: URL(string: "https://yingxin.just.edu.cn/"),
-            access: .direct,
-            note: "直达子域名，不自动走 WebVPN"
-        ),
-        CampusApp(
             id: "portal", name: "信息门户", category: .campus,
             systemImage: "building.columns",
             url: PortalConfig.portalAppCenterURL,
@@ -183,22 +176,8 @@ struct CampusApp: Identifiable {
             note: "门户应用中心（校外可直达）"
         ),
         CampusApp(
-            id: "map", name: "校园地图", category: .campus,
-            systemImage: "map",
-            url: URL(string: "https://gis.just.edu.cn/"),
-            access: .direct,
-            note: "直达子域名，不自动走 WebVPN"
-        ),
-        CampusApp(
             id: "calendar", name: "校历", category: .campus,
             systemImage: "calendar.badge.clock",
-            url: nil,
-            access: .portal,
-            note: "CMS 静态页，直达地址待校准，先开门户应用中心"
-        ),
-        CampusApp(
-            id: "shuttle", name: "校车", category: .campus,
-            systemImage: "bus",
             url: nil,
             access: .portal,
             note: "CMS 静态页，直达地址待校准，先开门户应用中心"
@@ -296,7 +275,10 @@ private struct CampusWebView: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         context.coordinator.loadedURL = url
-        webView.load(URLRequest(url: url))
+        Task { @MainActor in
+            await PortalSessionStore.restoreToWebView()
+            webView.load(URLRequest(url: url))
+        }
         return webView
     }
 
