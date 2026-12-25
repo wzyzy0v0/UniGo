@@ -21,6 +21,8 @@ struct CampusCodeView: View {
     @State private var showFileImporter = false
     @State private var previousBrightness: CGFloat?
     @State private var isGenerating = false
+    /// 手动刷新 3 秒冷却，防连点（与小程序口径一致）。
+    @State private var manualCooldown = 0
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common)
         .autoconnect()
@@ -54,6 +56,7 @@ struct CampusCodeView: View {
         }
         .onReceive(timer) { date in
             now = date
+            if manualCooldown > 0 { manualCooldown -= 1 }
             guard codeString != nil, scenePhase == .active else { return }
             secondsToRefresh -= 1
             if secondsToRefresh <= 0 {
@@ -117,13 +120,17 @@ struct CampusCodeView: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                 Button {
+                    manualCooldown = 3
                     Task { await refreshCode() }
                 } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
+                    Label(
+                        manualCooldown > 0
+                            ? "刷新（\(manualCooldown) 秒后可再点）" : "刷新",
+                        systemImage: "arrow.clockwise")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isGenerating)
+                .disabled(isGenerating || manualCooldown > 0)
             }
             .padding(.vertical, 8)
             .listRowSeparator(.hidden)
