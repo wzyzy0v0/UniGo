@@ -139,6 +139,13 @@ struct HomeView: View {
                         }
                     }
                 }
+                Section("校园码") {
+                    NavigationLink {
+                        CampusCodeView()
+                    } label: {
+                        Label("校园码", systemImage: "qrcode")
+                    }
+                }
                 Section("应用中心") {
                     NavigationLink {
                         AppCenterView()

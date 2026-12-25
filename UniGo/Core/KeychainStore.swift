@@ -84,4 +84,12 @@ enum CredentialKey {
     static let quzhiTelephone = "quzhi.telephone"
     // 信息门户（只存会话 Cookie，不存密码）
     static let portalSessionCookies = "portal.sessionCookies"
+    // 校园码（令牌与三件套密钥，WhenUnlockedThisDeviceOnly）
+    static let campusCodeToken = "campuscode.token"
+    static let campusCodePrivateKey = "campuscode.privateKey"
+    static let campusCodeKey = "campuscode.key"
+    static let campusCodeEncrypted = "campuscode.encrypted"
+    static let campusCodeStuempno = "campuscode.stuempno"
+    static let campusCodeUsername = "campuscode.username"
+    static let campusCodeKeysFetchedAt = "campuscode.keysFetchedAt"
 }

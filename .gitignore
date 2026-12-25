@@ -33,3 +33,6 @@ logs/
 .DS_Store
 .swiftpm/
 !*TokenStore.swift
+
+# 算法文件由使用者自备导入，绝不入库
+*.wasm
