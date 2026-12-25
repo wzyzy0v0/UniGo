@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// 今日首页：学期概览（教学周/学期/假期倒计时）、下一节课大卡、
-/// 今日时间轴、考试倒计时、热水（趣智余额）/应用中心快捷。
+/// 今日首页：下一节课大卡（底部学期/教学周/假期小字）、热水、
+/// 今日时间轴、考试倒计时、应用中心快捷。
 /// 门户一卡通余额与借阅不进首页（张家港不互通，2026-12-25 用户定）。
 /// 课程数据读课表缓存 + 手动课程（与课表页同一口径），
 /// 不在此页发起教务请求；无缓存时引导去课表页导入/登录。
@@ -11,7 +11,6 @@ struct HomeView: View {
     @State private var todayCourses: [Course] = []
     @State private var nextCourse: NextCourseFinder.NextCourse?
     @State private var nextExam: ExamRecord?
-    @State private var scheduleUpdatedAt: Date?
 
     var body: some View {
         NavigationStack {
@@ -57,15 +56,31 @@ struct HomeView: View {
                         .font(.subheadline)
                         .foregroundStyle(.orange)
                     }
-                    if let scheduleUpdatedAt {
-                        Text("课表更新于 \(updatedText(scheduleUpdatedAt))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(termSummaryLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 } header: {
                     Text("今日课程")
                 }
 
+                Section("热水") {
+                    NavigationLink {
+                        WaterView()
+                    } label: {
+                        if quzhi.isLoggedIn {
+                            LabeledContent(
+                                "宿舍热水",
+                                value: quzhi.isWaterRunning
+                                    ? "用水进行中"
+                                    : (quzhi.balanceYuan.map {
+                                        String(format: "¥%.2f", $0)
+                                    } ?? "—")
+                            )
+                        } else {
+                            Label("宿舍热水", systemImage: "drop")
+                        }
+                    }
+                }
                 if !todayCourses.isEmpty {
                     Section("今日时间轴") {
                         ForEach(todayCourses) { course in
@@ -110,36 +125,6 @@ struct HomeView: View {
                     }
                 }
 
-                Section("学期概览") {
-                    LabeledContent("学期", value: AcademicTerm.current().label)
-                    LabeledContent("教学周", value: teachingWeekLabel)
-                    if let next = HolidayCalendar.nextHoliday() {
-                        LabeledContent(
-                            "假期",
-                            value: next.daysUntil == 0
-                                ? "\(next.holiday.name)假期中"
-                                : "\(next.holiday.name) · \(next.daysUntil) 天后"
-                        )
-                    }
-                }
-                Section("热水") {
-                    NavigationLink {
-                        WaterView()
-                    } label: {
-                        if quzhi.isLoggedIn {
-                            LabeledContent(
-                                "宿舍热水",
-                                value: quzhi.isWaterRunning
-                                    ? "用水进行中"
-                                    : (quzhi.balanceYuan.map {
-                                        String(format: "¥%.2f", $0)
-                                    } ?? "—")
-                            )
-                        } else {
-                            Label("宿舍热水", systemImage: "drop")
-                        }
-                    }
-                }
                 Section("应用中心") {
                     NavigationLink {
                         AppCenterView()
@@ -175,12 +160,27 @@ struct HomeView: View {
         return "第 \(week) 周"
     }
 
+    private var termShortLabel: String {
+        AcademicTerm.current().label
+            .replacingOccurrences(of: " 学年第一学期", with: " · 一学期")
+            .replacingOccurrences(of: " 学年第二学期", with: " · 二学期")
+    }
+
+    private var termSummaryLabel: String {
+        var parts = [termShortLabel, teachingWeekLabel]
+        if let next = HolidayCalendar.nextHoliday() {
+            parts.append(next.daysUntil == 0
+                ? "\(next.holiday.name)假期中"
+                : "\(next.holiday.name) \(next.daysUntil) 天后")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     // MARK: - 今日数据（缓存 + 手动课程，不发教务请求）
 
     private func reloadToday() {
         let cache = ScheduleCache.load()
         let courses = (cache?.courses ?? []) + ManualCourseStore.load()
-        scheduleUpdatedAt = cache?.fetchedAt
         let week = AcademicCalendar.weekNumber()
         let weekday = AcademicCalendar.weekday()
         todayCourses = courses
@@ -211,11 +211,4 @@ struct HomeView: View {
         return formatter.string(from: date)
     }
 
-    private func updatedText(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = Calendar.current.isDateInToday(date)
-            ? "HH:mm" : "M月d日 HH:mm"
-        return formatter.string(from: date)
-    }
 }
