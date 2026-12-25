@@ -296,7 +296,7 @@ private struct EcardImportView: View {
                 } header: {
                     Text("粘贴 JWT 令牌")
                 } footer: {
-                    Text("在电脑微信打开科港 ecard 后，从抓包工具复制请求头 sw-Authorization 的值粘贴到这里，约 2 小时有效，到期需重新导入。令牌只存在本机钥匙串。")
+                    Text("粘贴本人科港 ecard 登录会话令牌，约 2 小时有效，到期需重新导入。令牌只存在本机钥匙串。")
                 }
                 if let importError {
                     Section {

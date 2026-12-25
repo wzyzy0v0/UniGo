@@ -10,6 +10,8 @@
 </div>
 
 > 本项目以 GNU AGPL-3.0 协议开源。
+>
+> 非官方个人开源工具，与江苏科技大学及各系统运营方无隶属、合作或授权关系，详见文末「声明」。
 
 ## 功能
 
@@ -102,6 +104,18 @@ open UniGo.xcodeproj
 - [Food Truck](https://github.com/apple/sample-food-truck)、[Backyard Birds](https://github.com/apple/sample-backyard-birds) — Apple 官方示例，灵动岛与小组件参考
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) — 工程生成
 - [SideStore](https://github.com/SideStore/SideStore) — 自签安装与更新
+
+## 声明
+
+本项目是个人开发的非官方开源工具，与江苏科技大学及趣智校园、科港 ecard 等系统运营方无隶属、合作或授权关系；文中出现的学校与系统名称仅用于说明适用对象与数据来源，应用名称与图标不使用校名、校徽及运营方标识。
+
+本项目仅供使用者以本人账号查询、操作本人数据。使用者应遵守学校及各系统运营方的使用规则，不得用于获取他人数据、绕过计费或认证、干扰系统正常运行等用途，并自行评估使用是否符合学校相关规定。
+
+账号凭证与课表、余额等数据仅保存在使用者设备本地（凭证存于系统钥匙串），不上传至开发者服务器，本项目不含统计与追踪。本项目按现状提供，不保证接口可用性与数据准确性，重要信息请以官方系统为准；因接口变更、数据延迟等造成的一般损失，开发者不承担责任。本声明不排除法律规定不得排除的责任。
+
+本项目以 AGPL-3.0 许可发布（见 [LICENSE](./LICENSE)），其中第 15、16 条为无担保与责任限制条款；本中文说明与许可证英文原文不一致时，以英文原文为准。
+
+如权利方认为本项目侵犯其合法权益，请通过 [GitHub Issues](https://github.com/wzyzy0v0/UniGo/issues) 联系，开发者将及时核实并处理。
 
 ## License
 

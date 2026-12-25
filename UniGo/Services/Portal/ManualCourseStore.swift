@@ -30,4 +30,9 @@ enum ManualCourseStore {
               let data = try? JSONEncoder().encode(courses) else { return }
         try? data.write(to: url, options: [.atomic])
     }
+
+    static func clear() {
+        guard let url = fileURL else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
 }

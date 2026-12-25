@@ -7,6 +7,8 @@ struct ProfileView: View {
     @ObservedObject private var quzhi = QuzhiService.shared
     @State private var ecardHasToken = EcardTokenStore.hasValidToken
     @State private var showPortalLogin = false
+    @State private var showNotice = false
+    @State private var showClearConfirm = false
     @State private var notificationStatus = "未设置"
 
     var body: some View {
@@ -52,6 +54,18 @@ struct ProfileView: View {
                         Label("关于 UniGo", systemImage: "info.circle")
                     }
                 }
+                Section("声明与数据") {
+                    Button {
+                        showNotice = true
+                    } label: {
+                        Label("使用声明", systemImage: "doc.text")
+                    }
+                    Button(role: .destructive) {
+                        showClearConfirm = true
+                    } label: {
+                        Label("清除本地数据", systemImage: "trash")
+                    }
+                }
             }
             .navigationTitle("我的")
             .onAppear {
@@ -61,6 +75,24 @@ struct ProfileView: View {
             .sheet(isPresented: $showPortalLogin) {
                 PortalLoginView(onSuccess: { showPortalLogin = false },
                                 onCancel: { showPortalLogin = false })
+            }
+            .sheet(isPresented: $showNotice) {
+                AppNoticeView()
+            }
+            .confirmationDialog(
+                "清除本地数据？",
+                isPresented: $showClearConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("清除全部本地数据", role: .destructive) {
+                    Task {
+                        await AppNotice.clearLocalData()
+                        ecardHasToken = false
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将删除本机保存的账号凭证、课表缓存与网页登录态，三个账号需重新登录。")
             }
         }
     }

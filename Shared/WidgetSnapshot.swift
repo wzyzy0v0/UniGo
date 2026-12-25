@@ -45,6 +45,10 @@ enum WidgetSharedStore {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults?.set(data, forKey: snapshotKey)
     }
+
+    static func clear() {
+        defaults?.removeObject(forKey: snapshotKey)
+    }
 }
 
 /// 控制中心开关的待执行请求：扩展只写标记，主 App 回到前台后执行开/关水。
