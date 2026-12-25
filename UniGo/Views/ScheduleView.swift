@@ -608,9 +608,22 @@ private struct WeekGridView: View {
         max(12, courses.map(\.endPeriod).max() ?? 12)
     }
 
+    /// 显示的列：周一到周五固定显示；周六/周日有课才显示该列。
+    private var visibleWeekdays: [Int] {
+        let weekendWithCourses = [6, 7].filter { day in
+            courses.contains { $0.weekday == day }
+        }
+        return [1, 2, 3, 4, 5] + weekendWithCourses
+    }
+
+    private func columnIndex(of weekday: Int) -> Int {
+        visibleWeekdays.firstIndex(of: weekday) ?? 0
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            let columnWidth = (geometry.size.width - gutterWidth) / 7
+            let columnWidth = (geometry.size.width - gutterWidth)
+                / CGFloat(visibleWeekdays.count)
             ZStack(alignment: .topLeading) {
                 todayColumn(columnWidth: columnWidth)
                 header(columnWidth: columnWidth)
@@ -624,19 +637,20 @@ private struct WeekGridView: View {
 
     @ViewBuilder
     private func todayColumn(columnWidth: CGFloat) -> some View {
-        if let highlightWeekday {
+        if let highlightWeekday, visibleWeekdays.contains(highlightWeekday) {
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color.accentColor.opacity(0.07))
                 .frame(
                     width: columnWidth,
                     height: headerHeight + CGFloat(maxPeriod) * periodHeight
                 )
-                .offset(x: gutterWidth + CGFloat(highlightWeekday - 1) * columnWidth)
+                .offset(x: gutterWidth
+                        + CGFloat(columnIndex(of: highlightWeekday)) * columnWidth)
         }
     }
 
     private func header(columnWidth: CGFloat) -> some View {
-        ForEach(1...7, id: \.self) { weekday in
+        ForEach(visibleWeekdays, id: \.self) { weekday in
             let date = Calendar.current.date(
                 byAdding: .day, value: weekday - 1, to: monday
             ) ?? monday
@@ -659,7 +673,8 @@ private struct WeekGridView: View {
                 }
             }
             .frame(width: columnWidth, height: headerHeight)
-            .offset(x: gutterWidth + CGFloat(weekday - 1) * columnWidth)
+            .offset(x: gutterWidth
+                    + CGFloat(columnIndex(of: weekday)) * columnWidth)
         }
     }
 
@@ -678,7 +693,7 @@ private struct WeekGridView: View {
         ForEach(0...maxPeriod, id: \.self) { row in
             Rectangle()
                 .fill(Color(.separator).opacity(0.5))
-                .frame(width: columnWidth * 7, height: 0.5)
+                .frame(width: columnWidth * CGFloat(visibleWeekdays.count), height: 0.5)
                 .offset(
                     x: gutterWidth,
                     y: headerHeight + CGFloat(row) * periodHeight
@@ -739,7 +754,7 @@ private struct WeekGridView: View {
             }
             .buttonStyle(.plain)
             .offset(
-                x: gutterWidth + CGFloat(course.weekday - 1) * columnWidth
+                x: gutterWidth + CGFloat(columnIndex(of: course.weekday)) * columnWidth
                     + CGFloat(item.overlapIndex) * slotWidth + 1.5,
                 y: headerHeight + CGFloat(course.startPeriod - 1) * periodHeight + 1.5
             )
