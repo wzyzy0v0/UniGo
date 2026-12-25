@@ -19,19 +19,7 @@ struct AppNoticeView: View {
                             .foregroundStyle(.primary)
                     }
                     if requiresConsent {
-                        Button {
-                            checked.toggle()
-                        } label: {
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(checked ? Color.accentColor : .secondary)
-                                Text("我已阅读并同意上述声明")
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(checked ? [.isSelected] : [])
+                        Toggle("我已阅读并同意上述声明", isOn: $checked)
                     }
                 }
                 .padding()
