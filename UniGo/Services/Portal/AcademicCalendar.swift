@@ -361,11 +361,8 @@ enum AcademicCalendar {
     }
 }
 
-/// 节次作息（仅用于「下一节课」推算与今日列表的参考时间）。
-///
-/// 待实测：江苏科技大学张家港校区作息未核实，下表为高校常见排布
-/// （上午 4 节、下午 4 节、晚上 3 节）。课表网格只显示节次，
-/// 不把这里的时间当作官方作息展示；实测后改此表即可。
+/// 节次作息。1-8 节起止时刻已按用户 WakeUp 课表截图校准
+/// （1节08:00-08:45 … 8节16:55-17:40）；9-12 节为晚间推定。
 enum PeriodSchedule {
     /// 每节课的开始时间（时, 分），下标 0 对应第 1 节。
     static let startTimes: [(hour: Int, minute: Int)] = [
@@ -382,6 +379,16 @@ enum PeriodSchedule {
         return Calendar.current.date(
             bySettingHour: time.hour, minute: time.minute, second: 0, of: day
         )
+    }
+
+    /// 节次起止时刻文本，如 "08:00-08:45"；超表返回 nil。
+    static func timeRangeText(period: Int) -> String? {
+        guard (1...startTimes.count).contains(period) else { return nil }
+        let start = startTimes[period - 1]
+        let endMinutes = start.hour * 60 + start.minute + periodMinutes
+        return String(format: "%02d:%02d-%02d:%02d",
+                      start.hour, start.minute,
+                      endMinutes / 60, endMinutes % 60)
     }
 
     static func endDate(period: Int, on day: Date) -> Date? {

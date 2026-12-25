@@ -600,7 +600,7 @@ private struct WeekGridView: View {
     var onSelect: (Course) -> Void
 
     @ScaledMetric(relativeTo: .body) private var periodHeight: CGFloat = 56
-    private let gutterWidth: CGFloat = 28
+    private let gutterWidth: CGFloat = 46
     private let headerHeight: CGFloat = 54
     private let weekdayNames = ["一", "二", "三", "四", "五", "六", "日"]
 
@@ -680,12 +680,21 @@ private struct WeekGridView: View {
 
     private var periodGutter: some View {
         ForEach(1...maxPeriod, id: \.self) { period in
-            Text("\(period)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(width: gutterWidth, height: periodHeight, alignment: .top)
-                .padding(.top, 4)
-                .offset(y: headerHeight + CGFloat(period - 1) * periodHeight)
+            VStack(spacing: 1) {
+                Text("\(period)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                if let range = PeriodSchedule.timeRangeText(period: period) {
+                    Text(range)
+                        .font(.system(size: 8))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .frame(width: gutterWidth, height: periodHeight, alignment: .top)
+            .padding(.top, 4)
+            .offset(y: headerHeight + CGFloat(period - 1) * periodHeight)
         }
     }
 
@@ -713,11 +722,24 @@ private struct WeekGridView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(3)
+                    if !course.teacher.isEmpty {
+                        Text(course.teacher)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     if !course.location.isEmpty {
                         Text(course.location)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .lineLimit(3)
+                            .minimumScaleFactor(0.8)
+                    }
+                    if let weekLabel = weekLabel(course) {
+                        Text(weekLabel)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
                     }
                     if course.isManual == true {
                         Text("手动")
@@ -763,6 +785,15 @@ private struct WeekGridView: View {
                     + (course.isPendingSelection == true ? "，待筛选" : "")
             )
         }
+    }
+
+    /// 单双周/周次标注：全单周标「单周」、全双周标「双周」，
+    /// 其余显示周次原文（如 1-16周）。
+    private func weekLabel(_ course: Course) -> String? {
+        let weeks = course.weeks
+        if !weeks.isEmpty, weeks.allSatisfy({ $0 % 2 == 1 }) { return "单周" }
+        if !weeks.isEmpty, weeks.allSatisfy({ $0 % 2 == 0 }) { return "双周" }
+        return course.weeksText
     }
 
     /// 同日时段重叠的课程并排分列，避免互相遮挡。
