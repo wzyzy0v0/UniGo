@@ -188,6 +188,7 @@ struct HomeView: View {
             .sorted { $0.startPeriod < $1.startPeriod }
         nextCourse = NextCourseFinder.next(in: courses)
         nextExam = ExamRecord.nextUpcoming(in: ExamCache.load())
+        NextCourseFinder.updateWidget(courses: courses)
     }
 
     private func isOngoing(_ course: Course) -> Bool {

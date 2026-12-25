@@ -232,6 +232,7 @@ final class QuzhiService: ObservableObject {
             if let yuan = resp.data?.yuan {
                 balanceYuan = yuan
                 checkLowBalance(balanceYuan: yuan)
+                writeWidgetSnapshot()
                 return yuan
             }
             throw QuzhiError.transport("余额数据暂不可用")
@@ -245,6 +246,7 @@ final class QuzhiService: ObservableObject {
             }
             balanceYuan = yuan
             checkLowBalance(balanceYuan: yuan)
+            writeWidgetSnapshot()
             return yuan
         }
     }
@@ -896,6 +898,7 @@ final class QuzhiService: ObservableObject {
     private func writeWidgetSnapshot() {
         var snapshot = WidgetSharedStore.read()
         snapshot.waterRunning = activeOrder != nil
+        snapshot.balanceYuan = balanceYuan
         snapshot.updatedAt = Date()
         WidgetSharedStore.write(snapshot)
     }

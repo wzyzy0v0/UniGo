@@ -47,7 +47,7 @@ struct UniGoWidgetView: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text("登录后显示课表与余额")
+                Text("暂无下一节课")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -63,6 +63,11 @@ struct UniGoWidgetView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .lineLimit(1)
+            }
+            if let balance = entry.snapshot.balanceYuan {
+                Label(String(format: "热水余额 ¥%.2f", balance), systemImage: "drop")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             if entry.snapshot.waterRunning {
                 Label("热水使用中", systemImage: "drop.fill")
@@ -91,11 +96,12 @@ struct UniGoWidget: Widget {
 /// 控制中心一键开水/关水：写待执行标记并打开主 App 执行。
 struct WaterToggleIntent: AppIntent {
     static var title: LocalizedStringResource = "热水开关"
+    static var openAppWhenRun: Bool = true
 
-    func perform() async throws -> some IntentResult & OpensIntent {
-        // 扩展内不直接开阀：写待执行标记并打开主 App，由主 App 执行并回读状态。
+    func perform() async throws -> some IntentResult {
+        // 扩展内不直接开阀：写待确认标记并打开主 App，跳热水页确认后执行。
         WaterControlRequest.post()
-        return .result(opensIntent: OpenURLIntent(URL(string: "unigo://water")!))
+        return .result()
     }
 }
 

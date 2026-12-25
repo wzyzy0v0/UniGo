@@ -12,18 +12,6 @@ struct UniGoApp: App {
         WindowGroup {
             RootTabView()
                 .tint(.blue)
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                    Task { @MainActor in
-                        guard WaterControlRequest.consume() else { return }
-                        let service = QuzhiService.shared
-                        guard service.isLoggedIn else { return }
-                        if service.isWaterRunning {
-                            _ = try? await service.stopWater()
-                        } else if let device = service.devices.first {
-                            try? await service.startWater(device: device)
-                        }
-                    }
-                }
         }
     }
 }

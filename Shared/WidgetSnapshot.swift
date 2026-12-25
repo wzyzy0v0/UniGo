@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 
 /// 主 App 与小组件扩展共享的快照数据（经 App Group 传递）。
 /// 只放展示所需的非敏感数据：不放 loginCode、会话等凭证。
@@ -11,6 +12,8 @@ struct WidgetSnapshot: Codable {
     /// 最近一场考试名称与开考时间（考试倒计时；可选字段兼容旧快照）
     var nextExamName: String? = nil
     var nextExamDate: Date? = nil
+    /// 热水钱包余额（元，可选兼容旧快照）
+    var balanceYuan: Double? = nil
     /// 热水是否使用中
     var waterRunning: Bool
     var updatedAt: Date
@@ -41,6 +44,9 @@ enum WidgetSharedStore {
     static func write(_ snapshot: WidgetSnapshot) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults?.set(data, forKey: snapshotKey)
+        defaults?.synchronize()
+        WidgetCenter.shared.reloadAllTimelines()
+        ControlCenter.shared.reloadAllControls()
     }
 
     static func clear() {
@@ -55,6 +61,7 @@ enum WaterControlRequest {
     static func post() {
         UserDefaults(suiteName: WidgetSharedStore.appGroupId)?
             .set(Date().timeIntervalSince1970, forKey: key)
+        UserDefaults(suiteName: WidgetSharedStore.appGroupId)?.synchronize()
     }
 
     /// 取出并清除 5 分钟内的请求，过期请求丢弃，避免误开阀。
