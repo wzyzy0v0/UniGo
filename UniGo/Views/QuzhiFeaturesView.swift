@@ -41,6 +41,8 @@ struct QuzhiRechargeView: View {
     @State private var useCustomAmount = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var confirmMiniProgram = false
+    @State private var miniProgramFallback: String?
 
     /// 待确认金额（元，规整后字符串）。
     private var chosenAmount: String? {
@@ -72,6 +74,23 @@ struct QuzhiRechargeView: View {
             if phase == .active, service.isLoggedIn {
                 Task { _ = try? await service.fetchBalance() }
             }
+        }
+        .confirmationDialog("去支付宝小程序充值？", isPresented: $confirmMiniProgram,
+                            titleVisibility: .visible) {
+            Button("打开小程序") { openAlipayMiniProgram() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(chosenAmount.map {
+                "请在小程序里选择 \(MoneyFormat.withSymbol(Double($0) ?? 0))。"
+            } ?? "在小程序里选择充值金额。")
+        }
+        .alert("无法打开小程序", isPresented: Binding(
+            get: { miniProgramFallback != nil },
+            set: { if !$0 { miniProgramFallback = nil } }
+        )) {
+            Button("好", role: .cancel) { miniProgramFallback = nil }
+        } message: {
+            Text(miniProgramFallback ?? "")
         }
         .quzhiErrorAlert($errorMessage)
     }
@@ -139,8 +158,28 @@ struct QuzhiRechargeView: View {
                 }
             }
 
+            Section {
+                Button("支付宝小程序充值") { confirmMiniProgram = true }
+                    .frame(maxWidth: .infinity)
+            } footer: {
+                Text("支付后回本页刷新余额。")
+            }
         }
         .refreshable { await load() }
+    }
+
+    private func openAlipayMiniProgram() {
+        guard let url = URL(string: RechargePolicy.alipayMiniProgramURL) else {
+            miniProgramFallback = "链接无效，请稍后重试。"
+            return
+        }
+        UIApplication.shared.open(url, options: [:]) { success in
+            Task { @MainActor in
+                if !success {
+                    miniProgramFallback = "未能打开支付宝小程序。请在支付宝搜索「趣智校园」充值。"
+                }
+            }
+        }
     }
 
     private func load() async {
