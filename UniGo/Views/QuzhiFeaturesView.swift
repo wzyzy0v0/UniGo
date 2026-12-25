@@ -261,16 +261,6 @@ struct QuzhiRechargeView: View {
                     }
                 }
                 .disabled(isOrdering)
-                Button {
-                    confirmMiniProgram = "alipay"
-                } label: {
-                    HStack {
-                        Spacer()
-                        Text("支付宝小程序充值")
-                        Spacer()
-                    }
-                }
-                .disabled(isOrdering)
             } footer: {
                 Text("支付后回本页刷新余额。")
             }
@@ -321,9 +311,7 @@ struct QuzhiRechargeView: View {
     }
 
     private func openMiniProgram(_ channel: String) {
-        let urlString = channel == "wechat"
-            ? RechargePolicy.wechatMiniProgramURL
-            : RechargePolicy.alipayMiniProgramURL
+        let urlString = RechargePolicy.wechatMiniProgramURL
         guard let url = URL(string: urlString) else {
             miniProgramFallback = "链接无效，请稍后重试。"
             return
@@ -333,9 +321,7 @@ struct QuzhiRechargeView: View {
         UIApplication.shared.open(url, options: [:]) { success in
             Task { @MainActor in
                 if !success {
-                    miniProgramFallback = channel == "wechat"
-                        ? "未能打开微信小程序。请在微信搜索「趣智校园」充值。"
-                        : "未能打开支付宝小程序。请在支付宝搜索「趣智校园」充值。"
+                    miniProgramFallback = "未能打开微信小程序。请在微信搜索「趣智校园」充值。"
                 }
             }
         }
