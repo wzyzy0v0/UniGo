@@ -16,22 +16,6 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("学期概览") {
-                    LabeledContent("学期", value: AcademicTerm.current().label)
-                    LabeledContent("教学周", value: teachingWeekLabel)
-                    if let next = HolidayCalendar.nextHoliday() {
-                        LabeledContent(
-                            "假期",
-                            value: next.daysUntil == 0
-                                ? "\(next.holiday.name)假期中"
-                                : "\(next.holiday.name) · \(next.daysUntil) 天后"
-                        )
-                    }
-                    Text("教学周按开学日期推算、放假安排待与正式通知核对，"
-                        + "以学校通知为准。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 Section {
                     if let next = nextCourse {
                         VStack(alignment: .leading, spacing: 6) {
@@ -121,6 +105,22 @@ struct HomeView: View {
                     }
                 }
 
+                Section("学期概览") {
+                    LabeledContent("学期", value: AcademicTerm.current().label)
+                    LabeledContent("教学周", value: teachingWeekLabel)
+                    if let next = HolidayCalendar.nextHoliday() {
+                        LabeledContent(
+                            "假期",
+                            value: next.daysUntil == 0
+                                ? "\(next.holiday.name)假期中"
+                                : "\(next.holiday.name) · \(next.daysUntil) 天后"
+                        )
+                    }
+                    Text("教学周按开学日期推算、放假安排待与正式通知核对，"
+                        + "以学校通知为准。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section("热水") {
                     NavigationLink {
                         WaterView()
