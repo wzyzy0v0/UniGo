@@ -18,28 +18,33 @@ struct HomeView: View {
             List {
                 Section {
                     if let next = nextCourse {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 8) {
                             Label(
                                 next.isOngoing ? "正在上课" : "下一节课",
                                 systemImage: next.isOngoing
                                     ? "play.circle.fill" : "clock"
                             )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
                             Text(next.course.name)
-                                .font(.title3.weight(.semibold))
+                                .font(.title.weight(.bold))
                             Text(NextCourseFinder.timeLabel(for: next))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .font(.body)
+                            if !next.course.teacher.isEmpty {
+                                Label(next.course.teacher, systemImage: "person")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
                             if let start = PeriodSchedule.startDate(
                                 period: next.course.startPeriod, on: next.date
                             ) {
-                                Text("开始时间 \(timeText(start))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Text(countdownText(start: start, ongoing: next.isOngoing))
+                                    .font(.headline)
+                                    .foregroundStyle(Color.accentColor)
+                                    .monospacedDigit()
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 8)
                     } else if todayCourses.isEmpty {
                         Label("今日无课，或尚未导入课表", systemImage: "calendar")
                             .foregroundStyle(.secondary)
@@ -154,6 +159,16 @@ struct HomeView: View {
             }
             .onAppear { reloadToday() }
         }
+    }
+
+    private func countdownText(start: Date, ongoing: Bool) -> String {
+        if ongoing { return "正在上课 · \(timeText(start)) 开始" }
+        let minutes = Int(start.timeIntervalSinceNow / 60)
+        if minutes < 60 { return "\(max(minutes, 0)) 分钟后开始 · \(timeText(start))" }
+        if minutes < 24 * 60 {
+            return "\(minutes / 60) 小时 \(minutes % 60) 分钟后开始 · \(timeText(start))"
+        }
+        return "\(minutes / (24 * 60)) 天后开始 · \(timeText(start))"
     }
 
     private var teachingWeekLabel: String {
