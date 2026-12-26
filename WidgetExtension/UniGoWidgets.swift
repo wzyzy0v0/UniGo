@@ -64,15 +64,25 @@ struct UniGoWidgetView: View {
                     .foregroundStyle(.orange)
                     .lineLimit(1)
             }
-            if let balance = entry.snapshot.balanceYuan {
-                Label(String(format: "热水余额 ¥%.2f", balance), systemImage: "drop")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if entry.snapshot.waterRunning {
-                Label("热水使用中", systemImage: "drop.fill")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
+            Spacer(minLength: 0)
+            // 底部行：水费余额 + 开水/关水按钮（点按打开 App 直接执行）。
+            HStack(spacing: 8) {
+                Label(
+                    entry.snapshot.balanceYuan.map {
+                        String(format: "¥%.2f", $0)
+                    } ?? "热水余额 —",
+                    systemImage: entry.snapshot.waterRunning
+                        ? "drop.fill" : "drop"
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(entry.snapshot.waterRunning ? .blue : .secondary)
+                Spacer()
+                Button(intent: WaterToggleIntent()) {
+                    Text(entry.snapshot.waterRunning ? "关水" : "开水")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -99,7 +109,8 @@ struct WaterToggleIntent: AppIntent {
     static var openAppWhenRun: Bool = true
 
     func perform() async throws -> some IntentResult {
-        // 扩展内不直接开阀：写待确认标记并打开主 App，跳热水页确认后执行。
+        // 扩展内不直接开阀：写标记并打开主 App，主 App 直接执行，
+        // 不二次确认。冷启动补消费在 RootTabView。
         WaterControlRequest.post()
         return .result()
     }
@@ -153,6 +164,69 @@ struct UniGoWaterLiveActivity: Widget {
 }
 #endif
 
+#if canImport(ActivityKit)
+/// 课程灵动岛 / 锁屏：快上课与快下课倒计时。
+struct UniGoCourseLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: CourseLiveActivityAttributes.self) { context in
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.state.phase)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.blue)
+                    Text(context.attributes.courseName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if !context.state.location.isEmpty {
+                        Text(context.state.location)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                Text(context.state.targetDate, style: .timer)
+                    .font(.title3.monospacedDigit().weight(.semibold))
+            }
+            .padding()
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(context.state.phase)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.blue)
+                        Text(context.attributes.courseName)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(context.state.targetDate, style: .timer)
+                        .monospacedDigit()
+                        .frame(width: 56)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    if !context.state.location.isEmpty {
+                        Label(context.state.location, systemImage: "mappin")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: "book.fill")
+            } compactTrailing: {
+                Text(context.state.targetDate, style: .timer)
+                    .monospacedDigit()
+                    .frame(width: 44)
+            } minimal: {
+                Image(systemName: "book.fill")
+            }
+        }
+    }
+}
+#endif
+
 @main
 struct UniGoWidgets: WidgetBundle {
     var body: some Widget {
@@ -160,6 +234,7 @@ struct UniGoWidgets: WidgetBundle {
         UniGoWaterControl()
         #if canImport(ActivityKit)
         UniGoWaterLiveActivity()
+        UniGoCourseLiveActivity()
         #endif
     }
 }

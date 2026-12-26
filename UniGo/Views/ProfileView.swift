@@ -9,6 +9,7 @@ struct ProfileView: View {
     @State private var showNotice = false
     @State private var showClearConfirm = false
     @State private var notificationStatus = "未设置"
+    @State private var courseLiveActivity = CourseLiveActivityManager.isEnabled
 
     var body: some View {
         NavigationStack {
@@ -39,6 +40,15 @@ struct ProfileView: View {
                             Text(notificationStatus).foregroundStyle(.secondary)
                         } label: {
                             Label("通知", systemImage: "bell")
+                        }
+                    }
+                    Toggle(isOn: $courseLiveActivity) {
+                        Label("课程灵动岛", systemImage: "book")
+                    }
+                    .onChange(of: courseLiveActivity) { _, enabled in
+                        CourseLiveActivityManager.isEnabled = enabled
+                        if !enabled {
+                            CourseLiveActivityManager.shared.endAll()
                         }
                     }
                     LabeledContent {

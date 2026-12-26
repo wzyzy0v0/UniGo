@@ -58,6 +58,12 @@ final class QuzhiService: ObservableObject {
 
     private init() {
         session = QuzhiSessionStore.load()
+        // 上次余额缓存：主页打开先显示缓存，随后自动刷新。
+        if session != nil,
+           UserDefaults.standard.object(forKey: "quzhi.cachedBalanceYuan") != nil {
+            balanceYuan = UserDefaults.standard.double(
+                forKey: "quzhi.cachedBalanceYuan")
+        }
         sessionBox.set(session)
         devices = SavedDeviceStore.all()
         if let order = ActiveOrderStore.load(),
@@ -188,6 +194,7 @@ final class QuzhiService: ObservableObject {
         sessionBox.set(nil)
         QuzhiSessionStore.clear()
         balanceYuan = nil
+        UserDefaults.standard.removeObject(forKey: "quzhi.cachedBalanceYuan")
         bills = []
         useCode = .empty
         devices = []
@@ -231,6 +238,7 @@ final class QuzhiService: ObservableObject {
             let resp = try api.decode(WalletData.self, from: data, path: "walletMoney")
             if let yuan = resp.data?.yuan {
                 balanceYuan = yuan
+                UserDefaults.standard.set(yuan, forKey: "quzhi.cachedBalanceYuan")
                 checkLowBalance(balanceYuan: yuan)
                 writeWidgetSnapshot()
                 return yuan
@@ -245,6 +253,7 @@ final class QuzhiService: ObservableObject {
                 throw QuzhiError.transport("余额数据暂不可用")
             }
             balanceYuan = yuan
+            UserDefaults.standard.set(yuan, forKey: "quzhi.cachedBalanceYuan")
             checkLowBalance(balanceYuan: yuan)
             writeWidgetSnapshot()
             return yuan
@@ -898,7 +907,8 @@ final class QuzhiService: ObservableObject {
     private func writeWidgetSnapshot() {
         var snapshot = WidgetSharedStore.read()
         snapshot.waterRunning = activeOrder != nil
-        snapshot.balanceYuan = balanceYuan
+        // 余额未拉到时保留快照旧值，不把小组件余额抹成空。
+        if let balanceYuan { snapshot.balanceYuan = balanceYuan }
         snapshot.updatedAt = Date()
         WidgetSharedStore.write(snapshot)
     }

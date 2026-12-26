@@ -139,6 +139,10 @@ struct HomeView: View {
                 reloadToday()
             }
             .onAppear { reloadToday() }
+            .task {
+                // 主页打开即拉热水余额，不依赖进热水页。
+                if quzhi.isLoggedIn { _ = try? await quzhi.fetchBalance() }
+            }
         }
     }
 
@@ -189,6 +193,7 @@ struct HomeView: View {
         nextCourse = NextCourseFinder.next(in: courses)
         nextExam = ExamRecord.nextUpcoming(in: ExamCache.load())
         NextCourseFinder.updateWidget(courses: courses)
+        CourseLiveActivityManager.shared.refresh(courses: courses)
     }
 
     private func isOngoing(_ course: Course) -> Bool {

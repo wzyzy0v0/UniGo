@@ -8,8 +8,8 @@ import UIKit
 struct RootTabView: View {
     @State private var showNotice = !AppNotice.hasConsented
     @State private var selectedTab = 0
-    @State private var showWaterConfirm = false
     @ObservedObject private var quzhi = QuzhiService.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -30,30 +30,22 @@ struct RootTabView: View {
         }
         .onOpenURL { url in
             if url.scheme == "unigo", url.host == "water" {
-                selectedTab = 2
-                showWaterConfirm = true
+                toggleWaterDirectly()
+            }
+        }
+        // 控制中心/小组件拉起：冷启动时 didBecomeActive 可能早于
+        // 视图订阅，故出现与回前台时都补消费一次标记。
+        .onAppear { consumeWaterControlRequest() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                consumeWaterControlRequest()
+                let courses = (ScheduleCache.load()?.courses ?? [])
+                    + ManualCourseStore.load()
+                CourseLiveActivityManager.shared.refresh(courses: courses)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            if WaterControlRequest.consume() {
-                selectedTab = 2
-                showWaterConfirm = true
-            }
-        }
-        .alert(quzhi.isWaterRunning ? "关闭热水？" : "开启热水？", isPresented: $showWaterConfirm) {
-            Button("取消", role: .cancel) {}
-            Button(quzhi.isWaterRunning ? "关水" : "开水") {
-                Task { @MainActor in
-                    guard quzhi.isLoggedIn else { return }
-                    if quzhi.isWaterRunning {
-                        _ = try? await quzhi.stopWater()
-                    } else if let device = quzhi.devices.first {
-                        try? await quzhi.startWater(device: device)
-                    }
-                }
-            }
-        } message: {
-            Text(quzhi.isLoggedIn ? "在热水页确认后执行。" : "请先登录趣智校园。")
+            consumeWaterControlRequest()
         }
         // Home Indicator 闲置自动隐藏，上滑手势时再出现。
         .persistentSystemOverlays(.hidden)
@@ -61,6 +53,25 @@ struct RootTabView: View {
         .sheet(isPresented: $showNotice) {
             AppNoticeView(requiresConsent: true) {
                 showNotice = false
+            }
+        }
+    }
+
+    private func consumeWaterControlRequest() {
+        if WaterControlRequest.consume() {
+            toggleWaterDirectly()
+        }
+    }
+
+    /// 控制中心/小组件/深链开水：不二次确认，直接执行。
+    private func toggleWaterDirectly() {
+        selectedTab = 2
+        Task { @MainActor in
+            guard quzhi.isLoggedIn, !quzhi.isBusy else { return }
+            if quzhi.isWaterRunning {
+                _ = try? await quzhi.stopWater()
+            } else if let device = quzhi.devices.first {
+                try? await quzhi.startWater(device: device)
             }
         }
     }

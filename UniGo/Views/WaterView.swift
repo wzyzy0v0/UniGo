@@ -138,8 +138,6 @@ private struct WaterLoginView: View {
 private struct WaterHomeView: View {
     @ObservedObject var service: QuzhiService
     @State private var newSnCode = ""
-    @State private var pendingStart: SavedDevice?
-    @State private var confirmStop = false
     @State private var confirmLogout = false
     @State private var errorMessage: String?
     @State private var isWorking = false
@@ -163,18 +161,6 @@ private struct WaterHomeView: View {
             _ = try? await service.fetchUseCode()
             _ = try? await service.loadRecentBills()
         }
-        .confirmationDialog("开始用水？", isPresented: startBinding, titleVisibility: .visible) {
-            Button("开水") {
-                if let device = pendingStart { start(device) }
-                pendingStart = nil
-            }
-            Button("取消", role: .cancel) { pendingStart = nil }
-        } message: {
-        }
-        .confirmationDialog("结束用水？", isPresented: $confirmStop, titleVisibility: .visible) {
-            Button("关水并结算") { stop() }
-            Button("取消", role: .cancel) {}
-        }
         .confirmationDialog("退出趣智校园登录？", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { service.logout() }
             Button("取消", role: .cancel) {}
@@ -188,10 +174,6 @@ private struct WaterHomeView: View {
         } message: {
             Text(errorMessage ?? "")
         }
-    }
-
-    private var startBinding: Binding<Bool> {
-        Binding(get: { pendingStart != nil }, set: { if !$0 { pendingStart = nil } })
     }
 
     private var errorBinding: Binding<Bool> {
@@ -287,14 +269,11 @@ private struct WaterHomeView: View {
                 }
             }
             Button(role: .destructive) {
-                confirmStop = true
+                stop()
             } label: {
-                HStack {
-                    Spacer()
-                    if service.isBusy { ProgressView() }
-                    Text("关水").fontWeight(.semibold)
-                    Spacer()
-                }
+                Text(service.isBusy ? "处理中" : "关水")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity, minHeight: 28)
             }
             .disabled(service.isBusy)
         }
@@ -340,13 +319,11 @@ private struct WaterHomeView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if isActive {
-                Text("使用中").font(.footnote.weight(.semibold)).foregroundStyle(.blue)
-            } else {
-                Button("开水") { pendingStart = device }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(service.isBusy || service.isWaterRunning)
-            }
+            // 固定尺寸：状态变化只换字与可用性，按钮位置不跳。
+            Button(isActive ? "使用中" : "开水") { start(device) }
+                .buttonStyle(.borderedProminent)
+                .frame(width: 76, height: 36)
+                .disabled(isActive || service.isBusy || service.isWaterRunning)
         }
     }
 

@@ -17,7 +17,7 @@ struct NextCourseIntent: AppIntent {
 }
 
 /// 热水开关：用水进行中则关水，否则用第一台已保存设备开水。
-/// 开阀涉及扣费，执行前请求用户确认。
+/// 点按直接执行，不二次确认。
 struct WaterToggleShortcutIntent: AppIntent {
     static var title: LocalizedStringResource = "热水开关"
     static var description = IntentDescription("开启或关闭宿舍热水")
@@ -38,10 +38,6 @@ struct WaterToggleShortcutIntent: AppIntent {
         guard let device = service.devices.first else {
             return .result(dialog: "还没有保存的热水设备，先在 UniGo 里添加")
         }
-        try await requestConfirmation(
-            result: .result(dialog: "确认开启\(device.deviceName)的热水？"),
-            confirmationActionName: .continue
-        )
         try await service.startWater(device: device)
         return .result(dialog: "热水已开启")
     }
