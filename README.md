@@ -105,4 +105,4 @@ open UniGo.xcodeproj
 
 ## License
 
-[GNU AGPL-3.0](./LICENSE)
+[GNU AGPL-3.0](./LICENSE) · [No Claude 告示](./NOTICE)

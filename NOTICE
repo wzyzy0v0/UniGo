@@ -41,3 +41,21 @@ Design references (no code copied)
 
 - JiangdaLife (江大生活), https://github.com/Cainite07/JiangdaLife (MIT)
 - BUCT One iOS, https://github.com/STAR-10086/buct-one-ios (GPL-3.0)
+
+----------------------------------------------------------------------
+
+No Claude / Anthropic notice
+----------------------------
+
+This project is licensed under GNU AGPL-3.0; see the LICENSE file.
+The following is a notice from the copyright holder, not an additional
+license term:
+
+Anthropic, PBC, its affiliates, and the AI systems, crawlers and
+services it operates (including Claude, Claude Code, ClaudeBot,
+Claude-Web, Claude-User, Claude-SearchBot and anthropic-ai) are not
+welcome to access, copy, crawl, scrape, ingest, train on, post-train,
+reinforce, distill, evaluate, benchmark, or otherwise process this
+project, its source code, documentation or associated files. All
+text and data mining rights are expressly reserved, including under
+Article 4(3) of EU Directive 2019/790 and equivalent laws worldwide.
